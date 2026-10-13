@@ -1,0 +1,66 @@
+[project]
+name = "storm-outage-allocation"
+version = "0.1.0"
+description = "Joint probabilistic prediction of storm power outages for crew allocation (CS535)"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+license = { text = "MIT" }
+authors = [
+  { name = "Saumya Desai" },
+  { name = "Chandan Bhopi" },
+  { name = "Pranjali Chavan" },
+]
+dependencies = [
+  "pandas",
+  "pyarrow",
+  "duckdb",
+  "numpy",
+  "scipy",
+  "scikit-learn",
+  "lightgbm",
+  "geopandas",
+  "shapely",
+  "matplotlib",
+  "seaborn",
+  "plotly",
+  "lifelines",
+  "pydantic>=2",
+  "pyyaml",
+  "requests",
+  "tqdm",
+  "streamlit",
+  # torch is added in Phase 3 (see README) so the base env stays light.
+]
+
+[dependency-groups]
+dev = [
+  "pytest",
+  "ruff",
+  "black",
+  "pre-commit",
+  "ipykernel",
+  "jupyter",
+  "nbformat",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/outage"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]

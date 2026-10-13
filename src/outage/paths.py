@@ -1,0 +1,46 @@
+"""Single source of truth for filesystem paths. Import these; never hard-code paths."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+CONFIG_DIR = ROOT / "config"
+DATA_DIR = ROOT / "data"
+RAW_DIR = DATA_DIR / "raw"
+EAGLEI_RAW = RAW_DIR / "eaglei"
+NOAA_RAW = RAW_DIR / "noaa"
+WEATHER_RAW = RAW_DIR / "weather"
+GEO_RAW = RAW_DIR / "geo"
+INTERIM_DIR = DATA_DIR / "interim"
+PROCESSED_DIR = DATA_DIR / "processed"
+
+MODELS_DIR = ROOT / "models"
+RESULTS_DIR = ROOT / "results"
+METRICS_DIR = RESULTS_DIR / "metrics"
+FIGURES_DIR = RESULTS_DIR / "figures"
+
+# Key files
+EAGLEI_PARQUET_DIR = EAGLEI_RAW / "parquet"  # one parquet per year
+EAGLEI_COVERAGE_CSV = EAGLEI_RAW / "coverage_history.csv"
+PANEL = PROCESSED_DIR / "panel.parquet"
+
+_ALL_DIRS = [
+    EAGLEI_RAW,
+    EAGLEI_PARQUET_DIR,
+    NOAA_RAW,
+    WEATHER_RAW,
+    GEO_RAW,
+    INTERIM_DIR,
+    PROCESSED_DIR,
+    MODELS_DIR,
+    METRICS_DIR,
+    FIGURES_DIR,
+]
+
+
+def ensure_dirs() -> None:
+    """Create the (git-ignored) data/model directories. Safe to call repeatedly."""
+    for d in _ALL_DIRS:
+        d.mkdir(parents=True, exist_ok=True)

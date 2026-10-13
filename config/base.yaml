@@ -1,0 +1,19 @@
+# Paths are relative to the repo root (resolved in src/outage/paths.py).
+paths:
+  data_dir: data
+  results_dir: results
+
+study:
+  years: [2019, 2020, 2021, 2022, 2023, 2024]
+  # Tier 1 states, as 2-digit state FIPS. Use FIPS, not names -- names vary across files.
+  states:
+    NJ: "34"
+    NY: "36"
+    PA: "42"
+  timezone_of_record: UTC   # everything is converted to UTC on ingest
+
+downloads:
+  noaa_base_url: https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/
+  tiger_county_url: https://www2.census.gov/geo/tiger/TIGER2023/COUNTY/tl_2023_us_county.zip
+
+seed: 535

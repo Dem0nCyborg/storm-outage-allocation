@@ -1,0 +1,17 @@
+# Target definitions. Never change silently -- log every change in docs/decisions.md.
+storm_window:
+  source: noaa_storm_events
+  pad_before_hours: 24      # weather features come from here
+  pad_after_hours: 120      # restoration happens here
+
+outage_target:
+  primary: peak_customers_out        # max over the window
+  secondary: customer_hours_lost     # integral of the curve
+  normalization: fraction_of_county_customers
+
+restoration_target:
+  start: time_of_peak
+  end_threshold_frac_of_peak: 0.05   # first timestamp where customers_out <= 0.05 * peak
+  censor_at_hours: 168               # 7 days; mark as censored beyond
+
+forecast_lead_time_hours: 24         # features must be available this far ahead

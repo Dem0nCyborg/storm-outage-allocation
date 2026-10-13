@@ -1,0 +1,31 @@
+# --- data & model artifacts: never committed ---
+/data/
+/models/
+*.parquet
+*.csv
+*.csv.gz
+*.zip
+*.pt
+*.pkl
+# ...except small committed results
+!results/**/*.parquet
+!results/**/*.csv
+
+# --- secrets ---
+.env
+
+# --- python / tooling ---
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.egg-info/
+dist/
+build/
+
+# --- OS / editor ---
+.DS_Store
+.vscode/
+.idea/
