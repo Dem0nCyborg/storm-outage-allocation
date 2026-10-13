@@ -11,7 +11,10 @@ What this does, per year:
   * zero-pads FIPS to a 5-char string (CSV sniffers read 01001 as the integer 1001)
   * writes data/raw/eaglei/parquet/eaglei_{year}.parquet with columns:
         fips_code VARCHAR, county VARCHAR, state VARCHAR,
-        customers_out BIGINT, run_start_time TIMESTAMP, year INTEGER
+        customers_out BIGINT, run_start_time TIMESTAMP, year INTEGER,
+        total_customers BIGINT
+    (total_customers only exists in newer releases, e.g. 2024; it is all-NULL for years
+    without it, so every year's parquet has the same schema)
   * prints a row/NULL report so problems surface now, not in Phase 1
 
 Per-year files (rather than one big file) let you re-convert a single year and spot a bad year.
@@ -58,6 +61,8 @@ def convert_one(csv_path: Path, out_dir: Path, con: duckdb.DuckDBPyConnection) -
     tcol = _pick(cols, TIME_COL_CANDIDATES, "timestamp", csv_path)
     county = next((c for c in cols if c.lower() == "county"), None)
     state = next((c for c in cols if c.lower() == "state"), None)
+    total = next((c for c in cols if c.lower() == "total_customers"), None)
+    total_expr = f'TRY_CAST("{total}" AS BIGINT)' if total else "NULL::BIGINT"
 
     out = out_dir / f"eaglei_{year}.parquet"
     con.execute(
@@ -69,7 +74,8 @@ def convert_one(csv_path: Path, out_dir: Path, con: duckdb.DuckDBPyConnection) -
             {f'"{state}"' if state else 'NULL'}::VARCHAR       AS state,
             TRY_CAST("{cust}" AS BIGINT)                       AS customers_out,
             TRY_CAST("{tcol}" AS TIMESTAMP)                    AS run_start_time,
-            {year}::INTEGER                                    AS year
+            {year}::INTEGER                                    AS year,
+            {total_expr}                                       AS total_customers
           FROM {src}
         ) TO '{out.as_posix()}' (FORMAT PARQUET, COMPRESSION ZSTD)
     """

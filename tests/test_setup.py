@@ -71,7 +71,9 @@ def test_eaglei_convert_pads_fips_and_normalizes(tmp_path):
         "customers_out",
         "run_start_time",
         "year",
+        "total_customers",
     ]
+    assert out.total_customers.isna().all()  # absent in this release -> NULL padded
     assert out.fips_code.tolist() == ["01001", "34025", "34025"]  # zero-padded strings
     assert out.customers_out.max() == 120000
 
@@ -84,8 +86,12 @@ def test_eaglei_convert_accepts_renamed_customer_column(tmp_path):
             "county": ["Bergen"],
             "state": ["New Jersey"],
             "customers_out": [7],
+            "total_customers": [350000],
             "run_start_time": ["2023-01-01 00:00:00"],
         }
     ).to_csv(csv, index=False)
     rep = convert_one(csv, tmp_path, duckdb.connect())
+    out = pd.read_parquet(tmp_path / "eaglei_2023.parquet")
     assert rep["customer_col"] == "customers_out"
+    assert pd.api.types.is_integer_dtype(out.total_customers)
+    assert out.total_customers.tolist() == [350000]
