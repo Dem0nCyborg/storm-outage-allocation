@@ -23,3 +23,15 @@ Alternative considered: ... and why not.
 - [ ] Timezone of EAGLE-I `run_start_time` (check against the Isaias landfall time).
 - [ ] Which EAGLE-I years carry a per-county customer total; fallback source if none.
 - [ ] Lead-time rule vs. weather source (observed reanalysis as a "perfect forecast" assumption vs. archived forecasts).
+
+## 2026-10-13 — EAGLE-I conversion findings
+- All six years converted to per-year parquet (2019–2024, ~150M rows total).
+- 2019–2022 contain rows with a BLANK customers-out field (4–8% of rows per year;
+  2020 study states: PA 42,145 / NY 7,454 / NJ 7,476). Verified these are blank in the
+  source CSV, not parse failures. Kept as NULL. Treated as "not observed", never zero —
+  distinct from absent rows (which EAGLE-I omits when the count is zero).
+- 2019–2021 files end at Dec 31 00:00 (only the midnight snapshot on Dec 31).
+- 2022 file ends 2022-11-12 18:30. No data Nov 13 – Dec 31 2022; storms in that gap
+  (incl. Winter Storm Elliott, Dec 23–26) are out of scope.
+- 2023 and 2024 have no blanks and run to Dec 31 23:45. 2024 adds `total_customers`
+  (renamed customers column: `sum` → `customers_out`).
