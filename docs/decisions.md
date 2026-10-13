@@ -35,3 +35,7 @@ Alternative considered: ... and why not.
   (incl. Winter Storm Elliott, Dec 23–26) are out of scope.
 - 2023 and 2024 have no blanks and run to Dec 31 23:45. 2024 adds `total_customers`
   (renamed customers column: `sum` → `customers_out`).
+
+   - Isaias plot (results/figures/phase0_isaias_gate.png): sharp rise 15–19 UTC Aug 4, 4–5 day
+     restoration tail. Some flat plateaus suggest stale utility feeds — watch for this when
+     computing restoration_hours in Phase 1.
