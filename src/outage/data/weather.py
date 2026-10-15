@@ -101,7 +101,16 @@ class Pacer:
             time.sleep(5)
 
 
+_SESSION = requests.Session()  # keep-alive: avoids a fresh TLS handshake per request
+
+
+class FetchFailed(Exception):
+    pass
+
+
 def fetch(lat: float, lon: float, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+    """One Open-Meteo request. Retries timeouts, dropped connections, 5xx and garbled replies;
+    raises FetchFailed if it still fails after several tries (the caller skips and moves on)."""
     params = {
         "latitude": lat,
         "longitude": lon,
@@ -111,30 +120,35 @@ def fetch(lat: float, lon: float, start: pd.Timestamp, end: pd.Timestamp) -> pd.
         "timezone": "GMT",
         "wind_speed_unit": "kn",  # NOAA wind magnitudes are in knots
     }
-    for attempt in range(8):
+    for attempt in range(6):
+        wait = min(30 * 2**attempt, 600)
         try:
-            r = requests.get(API, params=params, timeout=(15, 90))
+            r = _SESSION.get(API, params=params, timeout=(15, 90))
         except requests.exceptions.RequestException as e:  # timeout, dropped connection, ...
-            wait = min(30 * 2**attempt, 600)
             print(f"  network error ({type(e).__name__}) -- retrying in {wait}s")
             time.sleep(wait)
             continue
-        if r.status_code == 429 or r.status_code >= 500:
+        if r.status_code == 429:
             reason = r.text[:200]
             if "Daily" in reason:
                 raise SystemExit(
                     "Open-Meteo daily limit reached. Re-run tomorrow; progress is kept."
                 )
-            wait = 3600 if "Hourly" in reason else 60 * (attempt + 1)
-            print(f"  {r.status_code}: {reason!r} -- sleeping {wait}s")
+            wait = 3600 if "Hourly" in reason else 60
+            print(f"  429: {reason!r} -- sleeping {wait}s")
             time.sleep(wait)
             continue
-        r.raise_for_status()
-        h = r.json()["hourly"]
-        df = pd.DataFrame(h)
-        df["time"] = pd.to_datetime(df["time"])
-        return df
-    raise RuntimeError(f"Open-Meteo kept failing for {params}")
+        try:
+            r.raise_for_status()
+            df = pd.DataFrame(r.json()["hourly"])
+            df["time"] = pd.to_datetime(df["time"])
+            if df.empty or set(HOURLY_VARS) - set(df.columns):
+                raise ValueError("reply is missing hourly variables")
+            return df
+        except (requests.exceptions.RequestException, ValueError, KeyError) as e:
+            print(f"  bad reply (HTTP {r.status_code}, {type(e).__name__}) -- retrying in {wait}s")
+            time.sleep(wait)
+    raise FetchFailed(f"{start.date()}..{end.date()} at ({lat}, {lon})")
 
 
 def append_cache(fips: str, new: pd.DataFrame) -> None:
@@ -175,14 +189,22 @@ def main() -> None:
 
     pacer = Pacer()
     t0 = time.time()
+    failed: list[str] = []
     for i, (fips, lat, lon, a, b) in enumerate(jobs[: args.max_requests], 1):
         c = request_cost((b - a).days + 1)
         pacer.wait(c)
-        append_cache(fips, fetch(lat, lon, a, b))
+        try:
+            append_cache(fips, fetch(lat, lon, a, b))
+        except FetchFailed as e:
+            failed.append(fips)
+            print(f"  giving up for now on {fips} {e} -- will be retried on the next run")
         if i % 50 == 0 or i == len(jobs):
             el = (time.time() - t0) / 60
             print(f"  {i:,}/{len(jobs):,} requests done ({el:.0f} min)")
-    print(f"weather: done. Cache in {WEATHER_CACHE_DIR}")
+    if failed:
+        print(f"weather: {len(failed)} requests failed. Run `make weather` again to fill them.")
+    else:
+        print(f"weather: done. Cache in {WEATHER_CACHE_DIR}")
 
 
 if __name__ == "__main__":
