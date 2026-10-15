@@ -111,8 +111,14 @@ def fetch(lat: float, lon: float, start: pd.Timestamp, end: pd.Timestamp) -> pd.
         "timezone": "GMT",
         "wind_speed_unit": "kn",  # NOAA wind magnitudes are in knots
     }
-    for attempt in range(6):
-        r = requests.get(API, params=params, timeout=120)
+    for attempt in range(8):
+        try:
+            r = requests.get(API, params=params, timeout=(15, 90))
+        except requests.exceptions.RequestException as e:  # timeout, dropped connection, ...
+            wait = min(30 * 2**attempt, 600)
+            print(f"  network error ({type(e).__name__}) -- retrying in {wait}s")
+            time.sleep(wait)
+            continue
         if r.status_code == 429 or r.status_code >= 500:
             reason = r.text[:200]
             if "Daily" in reason:
