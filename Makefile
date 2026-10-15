@@ -1,4 +1,4 @@
-.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data train eval app
+.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan train eval app
 
 PY := uv run python
 
@@ -32,9 +32,17 @@ convert-eaglei:   ## EAGLE-I CSVs -> per-year parquet
 sanity:           ## quick text sanity report (the notebook has the plots)
 	$(PY) scripts/sanity_check.py
 
-# ---------- later phases (placeholders) ----------
-data:
+# ---------- Phase 1: data pipeline ----------
+data:             ## everything except the weather download -> data/processed/panel.parquet
 	$(PY) scripts/build_dataset.py
+
+weather-plan:     ## how many Open-Meteo requests are still needed (fetches nothing)
+	$(PY) -m outage.data.weather --dry-run
+
+weather:          ## fetch hourly weather for storm windows (needs internet; resumable)
+	$(PY) -m outage.data.weather
+
+# ---------- later phases (placeholders) ----------
 train:
 	$(PY) scripts/train_all.py
 eval:

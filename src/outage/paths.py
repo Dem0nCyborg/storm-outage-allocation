@@ -21,18 +21,39 @@ RESULTS_DIR = ROOT / "results"
 METRICS_DIR = RESULTS_DIR / "metrics"
 FIGURES_DIR = RESULTS_DIR / "figures"
 
-# Key files
+# Key raw files
 EAGLEI_PARQUET_DIR = EAGLEI_RAW / "parquet"  # one parquet per year
 EAGLEI_COVERAGE_CSV = EAGLEI_RAW / "coverage_history.csv"
+EAGLEI_COVERAGE_2023_CSV = EAGLEI_RAW / "coverage_by_year_2023release.csv"
+COUNTIES_STUDY = GEO_RAW / "counties_study.parquet"
+TIGER_COUNTY_SHP = GEO_RAW / "tl_2023_us_county" / "tl_2023_us_county.shp"
+WEATHER_CACHE_DIR = WEATHER_RAW / "open_meteo"  # one parquet per county
+
+# Interim (rebuilt, derived)
+ADJACENCY = INTERIM_DIR / "county_adjacency.parquet"
+COUNTY_REF = INTERIM_DIR / "county_ref.parquet"  # centroid, area, customers per county
+GRID_DIR = INTERIM_DIR / "grid"  # grid_{year}.parquet: every county x every 15-min slot
+FEED_SLOTS = INTERIM_DIR / "feed_slots.parquet"
+NOAA_EVENTS = INTERIM_DIR / "noaa_events.parquet"
+STORMS = INTERIM_DIR / "storms.parquet"
+STORM_COUNTIES = INTERIM_DIR / "storm_counties.parquet"
+COVERAGE_FLAGS = INTERIM_DIR / "coverage_flags.parquet"
+LABELS = INTERIM_DIR / "labels.parquet"
+WEATHER_HOURLY = INTERIM_DIR / "weather_hourly.parquet"
+
+# Processed
 PANEL = PROCESSED_DIR / "panel.parquet"
+EXCLUSIONS = PROCESSED_DIR / "exclusions.csv"
 
 _ALL_DIRS = [
     EAGLEI_RAW,
     EAGLEI_PARQUET_DIR,
     NOAA_RAW,
     WEATHER_RAW,
+    WEATHER_CACHE_DIR,
     GEO_RAW,
     INTERIM_DIR,
+    GRID_DIR,
     PROCESSED_DIR,
     MODELS_DIR,
     METRICS_DIR,
