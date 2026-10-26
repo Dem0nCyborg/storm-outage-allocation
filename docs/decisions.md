@@ -12,6 +12,32 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-10-26 — Phase 2 splits (`config/splits.yaml`, `src/outage/evaluation/splits.py`)
+- **Unit of splitting is the storm.** Counties in one storm share its weather and the utility's
+  response; a storm on both sides of a split leaks the answer. Every split is checked with
+  `assert_storm_disjoint`; `tests/test_splits.py` also rejects a row-level split.
+- **Primary: time split by storm issue year (UTC).** Train 2019–2022, validate 2023 (early stopping,
+  tuning), test 2024 (touched once). `final=True` retrains on 2019–2023 for the test run. Chosen
+  over random grouped CV because `hist_*` features and utility behaviour drift over time, and
+  because it matches how the model would be used (trained on the past, run on the next storm).
+- **Boundary purge.** A storm issued late in one block whose label window runs past Jan 1 of the
+  next block is dropped from the earlier block (e.g. issued Dec 30 2023, labels end Jan 3 2024),
+  so no training label is measured during the period being predicted. Train→train boundaries are
+  not purged. **Purged storms on the real panel: 0.** Train labels end 2022-10-18 (EAGLE-I stops
+  2022-11-12) and val labels end 2023-12-24, so nothing crosses a boundary today. The rule stays
+  as a guard for when years or states are added.
+- **Storms issued before the first study year join train.** A storm whose first event is on
+  Jan 1, 2019 is issued (24h earlier) on Dec 31, 2018. The first run silently left one such
+  storm (37 rows) in no block; it now goes to train, any storm in no block is reported, and a
+  test checks that blocks + purged + unassigned rows add up to the whole panel.
+- **Secondary: GroupKFold (5 folds) on `storm_id`**, over 2019–2023 only, minus storms whose
+  labels reach into 2024. Looser than the time split (it trains on later years), so it is a
+  stability check on the time-split result, not the headline number.
+- **Sizes (rows / storms):** train 12,707 / 1,039 · val 2,519 / 230 · test 2,903 / 240.
+  Final run: train 15,226 / 1,269 · test 2,903 / 240. Grouped CV: 5 folds of ~3,045 rows /
+  ~254 storms each. Test is 16% of rows.
+- Note: 2022 is short (EAGLE-I ends Nov 12, 2022), so the train block has no late-2022 storms.
+
 ## 2026-10-15 — Phase 1 data pipeline
 
 ### Lead time and weather (DEVIATION from roadmap)

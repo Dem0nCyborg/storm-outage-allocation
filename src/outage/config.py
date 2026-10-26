@@ -7,7 +7,7 @@ import json
 from functools import lru_cache
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from outage.paths import CONFIG_DIR
 
@@ -105,6 +105,40 @@ class TargetsCfg(_Strict):
     forecast_lead_time_hours: int = Field(ge=0)
 
 
+# ---------------- splits.yaml ----------------
+class TimeSplitCfg(_Strict):
+    train_years: list[int] = Field(min_length=1)
+    val_years: list[int] = Field(min_length=1)
+    test_years: list[int] = Field(min_length=1)
+    purge_across_boundary: bool = True
+
+    @model_validator(mode="after")
+    def _ordered_and_disjoint(self) -> TimeSplitCfg:
+        blocks = [self.train_years, self.val_years, self.test_years]
+        flat = [y for b in blocks for y in b]
+        if len(flat) != len(set(flat)):
+            raise ValueError(f"split years overlap: {blocks}")
+        for earlier, later in zip(blocks, blocks[1:], strict=False):
+            if max(earlier) >= min(later):
+                raise ValueError(f"split blocks must be in time order, got {blocks}")
+        return self
+
+    @property
+    def model_years(self) -> list[int]:
+        """Years used to fit the final model (train + val)."""
+        return sorted(self.train_years + self.val_years)
+
+
+class GroupedCvCfg(_Strict):
+    n_splits: int = Field(ge=2)
+    exclude_test_years: bool = True
+
+
+class SplitsCfg(_Strict):
+    time_split: TimeSplitCfg
+    grouped_cv: GroupedCvCfg
+
+
 def _read(name: str) -> dict:
     with open(CONFIG_DIR / name) as f:
         return yaml.safe_load(f)
@@ -118,6 +152,11 @@ def load_base() -> BaseCfg:
 @lru_cache
 def load_targets() -> TargetsCfg:
     return TargetsCfg(**_read("targets.yaml"))
+
+
+@lru_cache
+def load_splits() -> SplitsCfg:
+    return SplitsCfg(**_read("splits.yaml"))
 
 
 def config_hash(*cfgs: BaseModel) -> str:

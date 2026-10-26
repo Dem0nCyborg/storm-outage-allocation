@@ -1,0 +1,15 @@
+# Train / validation / test splits (Phase 2). The unit of splitting is the STORM, never the row.
+# Log any change in docs/decisions.md.
+
+time_split:                  # PRIMARY: train on the past, test on the future
+  train_years: [2019, 2020, 2021, 2022]
+  val_years: [2023]          # early stopping + hyperparameter choices
+  test_years: [2024]         # touched ONCE, for the final numbers
+  # A storm belongs to the year of its issue_time (UTC). A storm in an earlier block whose label
+  # window runs past Jan 1 of a later block is dropped from the earlier block, so no training
+  # label is measured during the period being predicted.
+  purge_across_boundary: true
+
+grouped_cv:                  # SECONDARY: GroupKFold on storm_id, pooled across years
+  n_splits: 5
+  exclude_test_years: true   # the test year never enters CV, so it stays untouched
