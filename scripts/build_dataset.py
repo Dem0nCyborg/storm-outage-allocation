@@ -1,7 +1,8 @@
 """Phase 1 pipeline: raw files -> data/processed/panel.parquet.
 
 Steps (each is also runnable on its own with `python -m outage.data.<step>`):
-  reference -> rebuild_grid -> noaa -> storm_windows -> labels -> coverage -> panel
+  reference -> rebuild_grid -> noaa -> storm_windows -> reverse_check -> labels -> coverage
+  -> panel
 
 The weather download (`make weather`) is separate because it needs the internet and is slow;
 run it once after the storm windows exist. Without it, pass --allow-missing-weather.
@@ -12,9 +13,18 @@ from __future__ import annotations
 import sys
 import time
 
-from outage.data import coverage, labels, noaa, panel, rebuild_grid, reference, storm_windows
+from outage.data import (
+    coverage,
+    labels,
+    noaa,
+    panel,
+    rebuild_grid,
+    reference,
+    reverse_check,
+    storm_windows,
+)
 
-STEPS = [reference, rebuild_grid, noaa, storm_windows, labels, coverage]
+STEPS = [reference, rebuild_grid, noaa, storm_windows, reverse_check, labels, coverage]
 
 
 def main() -> None:

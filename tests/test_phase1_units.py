@@ -155,3 +155,23 @@ def test_longest_flat_run():
     assert longest_flat_run(np.array([0, 5, 5, 5, 0, 7, 7])) == 3
     assert longest_flat_run(np.array([0, 0, 0])) == 0
     assert longest_flat_run(np.array([np.nan, 3, 3, np.nan, 3])) == 2
+
+
+def test_shared_peak_goes_to_one_storm():
+    from outage.data.coverage import shared_peak_losers
+
+    t = pd.Timestamp("2020-11-30 18:00")
+    df = pd.DataFrame(
+        {
+            "storm_id": ["early", "late_buffer", "late_footprint", "other_county"],
+            "fips": ["34025", "34025", "34025", "34029"],
+            "peak_time": [t, t, t, t],
+            "peak_customers_out": [15_531, 15_531, 15_531, 900],
+            "in_footprint": [True, False, True, True],
+            "first_event_utc": pd.to_datetime(
+                ["2020-11-30 10:00", "2020-11-30 16:00", "2020-11-30 15:00", "2020-11-30 10:00"]
+            ),
+        }
+    )
+    # footprint beats buffer; among footprint storms the latest one started before the peak wins
+    assert shared_peak_losers(df).tolist() == [True, True, False, False]

@@ -7,6 +7,8 @@ Labels are computed from the full 15-min grid (not a clipped copy), one county a
                 (outages peak within hours of the storm; searching all 5 days of the window
                 picks up unrelated later events); peak_time = first slot reaching it
   peak_frac     peak / fixed county customers
+  peak_sustained_1h   highest level held for a full hour in the same window (robust to
+                one-slot glitches); peak_spiky if it is < 25% of the peak (flag only)
   cust_hours    sum(customers_out) x 0.25h from label_start to the end of this outage episode:
                 the restoration time if there is a restoration label, else the end of the peak
                 search window; never past label_end. Missing slots contribute nothing.
@@ -41,6 +43,8 @@ from outage.paths import COUNTY_REF, GRID_DIR, LABELS, STORM_COUNTIES, STORMS, e
 
 SLOT = pd.Timedelta(minutes=15)
 SLOTS_PER_HOUR = 4
+SUSTAIN_SLOTS = 4  # peak_sustained_1h: highest level held for a full hour (4 slots)
+SPIKY_RATIO = 0.25  # peak_spiky: the 1h-sustained peak is < 25% of the instantaneous peak
 
 
 @dataclass
@@ -171,10 +175,15 @@ def main() -> None:
     rows = []
     for fips, grp in sc.groupby("fips"):
         vals = load_county_series(con, fips, t0)
+        # level held for a full hour ending at each slot (NaN anywhere in the hour -> NaN)
+        held = pd.Series(vals).rolling(SUSTAIN_SLOTS, min_periods=SUSTAIN_SLOTS).min().to_numpy()
         i0s, i1s = to_idx(grp["label_start"]), to_idx(grp["label_end"])
         ips, iss = to_idx(grp["peak_end"]), to_idx(grp["issue_time"])
         for sid, i0, i1, ip, ii in zip(grp["storm_id"], i0s, i1s, ips, iss, strict=True):
             lab = window_labels(vals, i0, i1, ip, ii, int(customers[fips]), rule)
+            hi = min(ip, i1, len(vals) - 1)
+            h = held[max(i0, 0) + SUSTAIN_SLOTS - 1 : hi + 1]
+            lab["peak_sustained_1h"] = float(np.nanmax(h)) if np.isfinite(h).any() else np.nan
             rows.append({"storm_id": sid, "fips": fips, **lab})
 
     lab = pd.DataFrame(rows)
@@ -185,6 +194,12 @@ def main() -> None:
     lab["total_customers"] = lab["fips"].map(customers)
     lab["peak_frac"] = lab["peak_customers_out"] / lab["total_customers"]
     lab["customer_hours_frac"] = lab["customer_hours_lost"] / lab["total_customers"]
+    lab["peak_sustained_1h_frac"] = lab["peak_sustained_1h"] / lab["total_customers"]
+    # A peak that does not hold for an hour is a very fast restoration or a feed glitch.
+    # Kept (not excluded) but flagged so models can be checked with and without these rows.
+    lab["peak_spiky"] = (lab["peak_customers_out"] > 0) & (
+        lab["peak_sustained_1h"].fillna(0) < SPIKY_RATIO * lab["peak_customers_out"]
+    )
     lab.to_parquet(LABELS, index=False)
 
     print(f"labels: {len(lab):,} storm-county rows -> {LABELS}")

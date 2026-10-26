@@ -11,6 +11,9 @@ One row per (storm, county) with independent flags; a row is excluded if any fla
   C  missing_data    more than `max_frac_missing` of the peak window is blank or feed-down
   D  residual        outages at label_start are already >= `residual_frac_of_peak` of the peak
                      (an earlier event is still being restored; the peak isn't this storm's)
+  E  shared_peak     two storms' windows overlap and both picked the same peak slot in this
+                     county; the peak is kept for one owner (see shared_peak_losers), the
+                     other rows are dropped so one outage is never counted twice
 
 Restoration labels have one more filter (not an exclusion of the row): `restoration_stale`.
 
@@ -30,13 +33,30 @@ from outage.paths import (
     EAGLEI_COVERAGE_2023_CSV,
     EAGLEI_COVERAGE_CSV,
     LABELS,
+    STORM_COUNTIES,
     STORMS,
     ensure_dirs,
 )
 
 STATE_ABBR_TO_FIPS = {"NJ": "34", "NY": "36", "PA": "42"}
 FLAGS = ["flag_state_coverage", "flag_flatline", "flag_all_missing", "flag_missing_data",
-         "flag_residual"]  # fmt: skip
+         "flag_residual", "flag_shared_peak"]  # fmt: skip
+
+
+def shared_peak_losers(df: pd.DataFrame) -> pd.Series:
+    """True for rows whose peak (same county, same peak_time) is also another storm's peak and
+    that storm owns it. Owner: a storm with an event in the county (in_footprint) beats a buffer
+    storm; then the storm whose first event is the latest one at or before the peak; then the
+    earliest storm. df needs fips, peak_time, peak_customers_out, in_footprint, first_event_utc."""
+    d = df[df["peak_customers_out"] > 0].copy()
+    d["_started"] = d["first_event_utc"] <= d["peak_time"]
+    d["_key_start"] = d["first_event_utc"].where(d["_started"], pd.Timestamp.min)
+    d = d.sort_values(
+        ["fips", "peak_time", "in_footprint", "_started", "_key_start", "first_event_utc"],
+        ascending=[True, True, False, False, False, True],
+    )
+    loser = d.duplicated(["fips", "peak_time"], keep="first")
+    return loser.reindex(df.index, fill_value=False)
 
 
 def load_coverage() -> pd.DataFrame:
@@ -65,9 +85,10 @@ def max_neighbor_peak(lab: pd.DataFrame, adj: pd.DataFrame) -> pd.Series:
 
 
 def compute_flags(
-    lab: pd.DataFrame, storms: pd.DataFrame, adj: pd.DataFrame, cov, cfg
+    lab: pd.DataFrame, storms: pd.DataFrame, adj: pd.DataFrame, cov, cfg, sc: pd.DataFrame
 ) -> pd.DataFrame:
     df = lab.merge(storms[["storm_id", "first_event_utc"]], on="storm_id", how="left")
+    df = df.merge(sc[["storm_id", "fips", "in_footprint"]], on=["storm_id", "fips"], how="left")
     df["year"] = df["first_event_utc"].dt.year
     df["state_fips"] = df["fips"].str[:2]
     df = df.merge(cov, on=["state_fips", "year"], how="left")
@@ -80,6 +101,7 @@ def compute_flags(
     df["flag_residual"] = (df["peak_frac"] >= cfg.residual_min_peak_frac) & (
         df["out_at_start"] >= cfg.residual_frac_of_peak * df["peak_customers_out"]
     )
+    df["flag_shared_peak"] = shared_peak_losers(df)
     df["excluded"] = df[FLAGS].any(axis=1)
     df["restoration_usable"] = (
         df["has_restoration_label"] & ~df["restoration_stale"] & ~df["excluded"]
@@ -93,7 +115,12 @@ def main() -> None:
     ensure_dirs()
     lab = pd.read_parquet(LABELS)
     flags = compute_flags(
-        lab, pd.read_parquet(STORMS), pd.read_parquet(ADJACENCY), load_coverage(), cfg
+        lab,
+        pd.read_parquet(STORMS),
+        pd.read_parquet(ADJACENCY),
+        load_coverage(),
+        cfg,
+        pd.read_parquet(STORM_COUNTIES),
     )
     flags.to_parquet(COVERAGE_FLAGS, index=False)
     n = len(flags)

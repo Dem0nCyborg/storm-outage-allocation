@@ -81,8 +81,27 @@ Alternative considered: ... and why not.
   peaks > 2%) and *all_missing* (no data at all) — different failures.
 - Added Flag C *missing_data* (> 10% of the peak window missing) and Flag D *residual*
   (outages at label start already ≥ 50% of the peak, peak ≥ 0.5%: an earlier event's tail).
-- Result before weather: 20,630 storm-county rows; excluded 1,163 (5.6%): flatline 165,
-  all_missing 268, missing_data 309, residual 428 (flags overlap). Kept 19,467 rows, 1,509 storms.
+- Added Flag E *shared_peak* (2026-10-26): when two storms' windows overlap in a county, both
+  could pick the same peak slot (13% of rows did), counting one outage twice. The peak is kept
+  for one owner -- a storm with an event in the county beats a buffer storm, then the latest
+  storm that started before the peak -- and the other rows are dropped (1,378 rows, 6.7%).
+- **Final panel (with weather): 20,630 storm-county rows; excluded 2,501 (12.1%): flatline 165,
+  all_missing 268, missing_data 309, residual 428, shared_peak 1,378 (flags overlap). Kept
+  18,129 rows, 1,509 storms; 6,715 usable restoration labels. Every kept row has weather.**
+
+### Spiky peaks (flag only, not excluded)
+- 9% of peaks >= 5% of customers do not hold for an hour (e.g. Sullivan PA jumps 4 -> 3,272 ->
+  1,129 within 30 min). Some are fast automatic restorations, some feed glitches; we can't tell
+  them apart. Added `peak_sustained_1h` (highest level held for a full hour) and `peak_spiky`
+  (sustained < 25% of the peak; 1,683 rows, 162 with peak >= 5%). Phase 2 should check results
+  with `peak_sustained_1h` as the target or with spiky rows removed.
+
+### Reverse check (`reverse_check.py`)
+- 6,004 county-days reach >= 5% of customers out; 2,394 (40%) fall outside every storm window
+  (~200 days a year). Mostly small rural counties, where 5% is a few hundred customers (one
+  feeder: equipment, vehicles, heat). 427 such county-days exceed 5,000 customers. These are
+  NOAA reporting gaps or non-weather outages and are not in the panel. Report as a limitation:
+  the model only covers outages tied to a NOAA-reported storm.
 
 ### Weather fetch (`weather.py`)
 - Open-Meteo archive API, county representative point, 7 hourly variables (temperature,
