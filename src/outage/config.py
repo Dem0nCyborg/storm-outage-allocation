@@ -57,24 +57,51 @@ class StormWindowCfg(_Strict):
     source: str
     pad_before_hours: int = Field(ge=0)
     pad_after_hours: int = Field(ge=0)
+    label_start_offset_hours: int = Field(le=0)
+    peak_search_after_hours: int = Field(ge=0)
+    event_types: list[str]
+    cluster_max_gap_hours: float = Field(gt=0)
+    cluster_max_span_hours: float = Field(gt=0)
+    footprint_buffer_rings: int = Field(ge=0)
 
 
 class OutageTargetCfg(_Strict):
     primary: str
     secondary: str
     normalization: str
+    denominator: str
 
 
 class RestorationCfg(_Strict):
     start: str
     end_threshold_frac_of_peak: float = Field(gt=0, lt=1)
     censor_at_hours: int = Field(gt=0)
+    min_peak_frac: float = Field(ge=0, lt=1)
+    min_peak_customers: int = Field(ge=0)
+    stale_feed_hours: float = Field(gt=0)
+
+
+class CoverageCfg(_Strict):
+    min_pct_covered: float = Field(ge=0, le=1)
+    flatline_neighbor_frac: float = Field(ge=0, le=1)
+    partial_feed_frac: float = Field(ge=0, le=1)
+    max_frac_missing: float = Field(ge=0, le=1)
+    residual_frac_of_peak: float = Field(ge=0, le=1)
+    residual_min_peak_frac: float = Field(ge=0, le=1)
+
+
+class WeatherCfg(_Strict):
+    mode: str
+    ablation: str
+    post_event_hours: int = Field(ge=0)
 
 
 class TargetsCfg(_Strict):
     storm_window: StormWindowCfg
     outage_target: OutageTargetCfg
     restoration_target: RestorationCfg
+    coverage: CoverageCfg
+    weather: WeatherCfg
     forecast_lead_time_hours: int = Field(ge=0)
 
 

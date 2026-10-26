@@ -12,6 +12,104 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-10-15 — Phase 1 data pipeline
+
+### Lead time and weather (DEVIATION from roadmap)
+- **Issue time = window start = first NOAA event begin − 24h.** The prediction is made here.
+  The roadmap's wording ("features available 24h before the window starts") would put the
+  cutoff 48h before the storm; we read the 24h pad as the lead time itself.
+- **Non-weather features use only data strictly before issue time** (outage history, current
+  outages, past storms whose label window had ended, observed pre-storm weather). Enforced by
+  `tests/test_leakage.py`.
+- **Storm-time weather is a "perfect forecast" (`fc_*` features):** observed Open-Meteo
+  reanalysis over [issue time, last event end + 6h] stands in for the forecast a utility would
+  have. This overstates real-world skill; say so in the report.
+- **Comparison model (pre-storm only):** the same model with every `fc_*` column dropped. The gap
+  between the two measures what a forecast is worth. Archived forecasts (Open-Meteo Historical
+  Forecast) remain a possible robustness check for the years they cover.
+- **Post-hoc NOAA fields are never features:** footprint membership, event counts, magnitudes,
+  damage. Reports are filed after the fact and many Thunderstorm Wind reports describe downed
+  power lines (label leakage). `fc_storm_type` (dominant event type) is kept as part of the
+  forecast group.
+
+### Customer denominators
+- **Fixed per county for all years: median 2024 EAGLE-I `total_customers`.** EIA-861 reports by
+  utility/state, not county; allocating it is not worth it for a ~1%/yr error.
+- **Exception: Hamilton NY.** EAGLE-I lists 2,566 customers but reports up to 7,289 out (also in
+  2024 itself). Its denominator is raised to the largest outage ever reported (7,289). Rule:
+  denominator = max(2024 total, max customers_out 2019–2024); only Hamilton is affected.
+
+### Grid rebuild (`rebuild_grid.py`)
+- 150 counties (from TIGER, not EAGLE-I) × every 15-min slot 2019–2024 = 31.5M rows.
+- Four states per slot: observed / blank (NaN) / absent with feed up (0) / feed down (NaN).
+- **Feed down** = a slot with no rows nationally, or fewer than 25% of the rolling 7-day median
+  national row count. 5,206 slots (2.5%): mostly Nov 13 – Dec 31 2022 and Dec 31 2019–21.
+- Off-grid timestamps are floored to the 15-min bucket (no duplicates result).
+
+### Storm definition (`noaa.py`, `storm_windows.py`)
+- Event types: roadmap list **plus Strong Wind and Tropical Depression** (NOAA files damaging
+  sub-advisory winds as Strong Wind). No "Hurricane" events exist in NJ/NY/PA 2019–24; Isaias is
+  Tropical Storm + Thunderstorm Wind.
+- NOAA times are local standard time (`EST-5` everywhere here) → UTC = local + 5h.
+- **NWS zones → counties by name.** All 197 zones used in NJ/NY/PA lie in one county and are
+  named after it ("EASTERN BERGEN"); the code raises if a zone ever matches 0 or 2+ counties.
+  The NWS correlation file was not needed.
+- **Clustering:** events join if within 12h of each other AND in the same/adjacent county.
+  Clusters longer than 72h are split at their largest internal gap (only 1 split was needed).
+  Result: 1,532 storms; median 1 event-hour, p90 13h, max 107h (one continuous winter event).
+- Counties per storm: footprint + 1 ring of adjacent counties (37% of rows are footprint).
+- **Back-to-back storms:** close storms merge via clustering. Otherwise a county's label window
+  is truncated at the next storm *that has an event in that county* (13% of rows).
+- Adjacency is computed from TIGER polygons (500 m buffer), so water neighbours count
+  (Monmouth–Richmond). 812 directed pairs, no isolated counties.
+
+### Labels (`labels.py`)
+- **Peak is searched in [first event − 3h, last event + 24h]**, not the whole 5-day window: in
+  the full window 41% of peaks landed >24h after the storm (unrelated later outages).
+- Customer-hours run from label start to the end of this outage episode (restoration time, or
+  the end of the peak search window for small peaks), never past the truncated label end.
+- Restoration: from peak to first slot ≤ 5% of peak, on the full grid, censored at 168h.
+  No label if peak < 1% of customers or < 100 customers. Missing slots never count as restored.
+- **Stale feed:** an unchanged non-zero value for ≥ 12h between peak and restoration marks the
+  restoration label unusable (0.4% of restoration labels).
+
+### Exclusions (`coverage.py`; tally in `data/processed/exclusions.csv`)
+- **Flag A coverage threshold stays at 0.80.** No state-year falls below it (PA 2022 = 0.88 is the
+  lowest). The two coverage files agree on 2018–2022; 2023 comes from the 2023 release; **2024
+  has no coverage file, so Flag A cannot fire for 2024**.
+- Flag B split in two: *flatline* (exactly zero all window while a neighbour in the same storm
+  peaks > 2%) and *all_missing* (no data at all) — different failures.
+- Added Flag C *missing_data* (> 10% of the peak window missing) and Flag D *residual*
+  (outages at label start already ≥ 50% of the peak, peak ≥ 0.5%: an earlier event's tail).
+- Added Flag E *shared_peak* (2026-10-26): when two storms' windows overlap in a county, both
+  could pick the same peak slot (13% of rows did), counting one outage twice. The peak is kept
+  for one owner -- a storm with an event in the county beats a buffer storm, then the latest
+  storm that started before the peak -- and the other rows are dropped (1,378 rows, 6.7%).
+- **Final panel (with weather): 20,630 storm-county rows; excluded 2,501 (12.1%): flatline 165,
+  all_missing 268, missing_data 309, residual 428, shared_peak 1,378 (flags overlap). Kept
+  18,129 rows, 1,509 storms; 6,715 usable restoration labels. Every kept row has weather.**
+
+### Spiky peaks (flag only, not excluded)
+- 9% of peaks >= 5% of customers do not hold for an hour (e.g. Sullivan PA jumps 4 -> 3,272 ->
+  1,129 within 30 min). Some are fast automatic restorations, some feed glitches; we can't tell
+  them apart. Added `peak_sustained_1h` (highest level held for a full hour) and `peak_spiky`
+  (sustained < 25% of the peak; 1,683 rows, 162 with peak >= 5%). Phase 2 should check results
+  with `peak_sustained_1h` as the target or with spiky rows removed.
+
+### Reverse check (`reverse_check.py`)
+- 6,004 county-days reach >= 5% of customers out; 2,394 (40%) fall outside every storm window
+  (~200 days a year). Mostly small rural counties, where 5% is a few hundred customers (one
+  feeder: equipment, vehicles, heat). 427 such county-days exceed 5,000 customers. These are
+  NOAA reporting gaps or non-weather outages and are not in the panel. Report as a limitation:
+  the model only covers outages tied to a NOAA-reported storm.
+
+### Weather fetch (`weather.py`)
+- Open-Meteo archive API, county representative point, 7 hourly variables (temperature,
+  precipitation, snowfall, wind, gusts, surface pressure, soil moisture 0–7cm), knots, UTC.
+- Only days around storms are fetched ([issue − 72h, last event + 24h], merged with 14-day gaps):
+  ~5,050 requests / ~8,200 API calls, paced under the free-tier limits (~1¾ h). Cached per
+  county and resumable.
+
 ## 2026-10-13 — Phase 0 setup choices
 - States are identified by **2-digit FIPS** (34/36/42), never by name: names differ across EAGLE-I, NOAA and Census files.
 - EAGLE-I FIPS are stored as **5-char zero-padded strings**. CSV sniffers read `01001` as integer `1001`.
@@ -19,10 +117,10 @@ Alternative considered: ... and why not.
 - `torch` is **deferred to Phase 3** to keep the base environment light (CUDA wheels are ~2 GB on Linux).
 - Linting: ruff + black via pre-commit, plus a 2 MB large-file guard so data can't be committed by accident.
 
-## OPEN — to settle before Phase 1
-- [ ] Timezone of EAGLE-I `run_start_time` (check against the Isaias landfall time).
-- [ ] Which EAGLE-I years carry a per-county customer total; fallback source if none.
-- [ ] Lead-time rule vs. weather source (observed reanalysis as a "perfect forecast" assumption vs. archived forecasts).
+## RESOLVED — open items from Phase 0
+- [x] Timezone of EAGLE-I `run_start_time`: UTC (Phase 0).
+- [x] Per-county customer totals: 2024 only; fixed denominator (above).
+- [x] Lead-time rule vs. weather source: perfect-forecast assumption + pre-storm-only comparison (above).
 
 ## 2026-10-13 — EAGLE-I conversion findings
 - All six years converted to per-year parquet (2019–2024, ~150M rows total).

@@ -1,17 +1,57 @@
 # Target definitions. Never change silently -- log every change in docs/decisions.md.
+#
+# Timeline of one storm (see docs/decisions.md, 2026-10-15):
+#   issue_time = window_start = first NOAA event start - pad_before_hours
+#   Non-weather features use only data strictly before issue_time.
+#   Weather "forecast" features use observed weather over the storm (perfect-forecast assumption).
 storm_window:
   source: noaa_storm_events
-  pad_before_hours: 24      # weather features come from here
+  pad_before_hours: 24      # issue time; the prediction is made here
   pad_after_hours: 120      # restoration happens here
+  label_start_offset_hours: -3   # peak is searched from first event start - 3h (NOAA times are approximate)
+  peak_search_after_hours: 24    # ...until last event end + 24h (later peaks are unrelated events)
+  event_types:              # NOAA EVENT_TYPE values that define a storm
+    - Thunderstorm Wind
+    - High Wind
+    - Strong Wind
+    - Winter Storm
+    - Ice Storm
+    - Hurricane
+    - Hurricane (Typhoon)
+    - Tropical Storm
+    - Tropical Depression
+    - Blizzard
+    - Heavy Snow
+    - Tornado
+  cluster_max_gap_hours: 12     # events closer than this in time AND adjacent in space -> same storm
+  cluster_max_span_hours: 72    # a cluster longer than this is split at its largest internal time gap
+  footprint_buffer_rings: 1     # counties adjacent to the footprint are also included
 
 outage_target:
   primary: peak_customers_out        # max over the window
   secondary: customer_hours_lost     # integral of the curve
   normalization: fraction_of_county_customers
+  denominator: eaglei_2024_total_customers   # fixed per county for all years
 
 restoration_target:
   start: time_of_peak
   end_threshold_frac_of_peak: 0.05   # first timestamp where customers_out <= 0.05 * peak
   censor_at_hours: 168               # 7 days; mark as censored beyond
+  min_peak_frac: 0.01                # no restoration label if peak < 1% of county customers
+  min_peak_customers: 100            # ...or fewer than 100 customers
+  stale_feed_hours: 12               # an unchanged non-zero value for >= 12h is a frozen feed
 
-forecast_lead_time_hours: 24         # features must be available this far ahead
+coverage:
+  min_pct_covered: 0.80              # Flag A: drop state-years below this
+  flatline_neighbor_frac: 0.02       # Flag B: neighbour peak above this while county reports nothing
+  partial_feed_frac: 0.25            # 15-min slot with < 25% of usual national row count = feed down
+  max_frac_missing: 0.10             # Flag C: drop if > 10% of the peak-search window is missing
+  residual_frac_of_peak: 0.5         # Flag D: outages already >= 50% of the peak at label_start
+  residual_min_peak_frac: 0.005      #   (only checked when the peak is >= 0.5% of customers)
+
+weather:
+  mode: perfect_forecast             # observed reanalysis over the storm stands in for a forecast
+  ablation: pre_storm_only           # comparison model drops the forecast feature group
+  post_event_hours: 6                # forecast window = [issue_time, last event end + 6h]
+
+forecast_lead_time_hours: 24         # issue_time is this far before the first NOAA event
