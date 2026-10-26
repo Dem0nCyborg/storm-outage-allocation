@@ -12,6 +12,34 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-10-26 — Phase 2 metrics and trivial baselines
+- **Metrics** (`evaluation/metrics.py`), always on the original `peak_frac` scale whatever the model
+  trains on: MAE, RMSE, bias, and **MAE on the top decile**, defined as the rows whose *true*
+  `peak_frac` is at or above the evaluation block's 90th percentile. Chosen over "top 10% of
+  storms" because crews are sent to counties, and the big county outages are what matter; a model
+  that predicts "small" everywhere scores well on plain MAE (median `peak_frac` is 0.5%) and is
+  exposed only here. Alternative: rank storms by total customers out; kept as an option for later.
+- **Climatology** (`models/naive.py`): the county's mean, and separately median, `peak_frac` over
+  its training storms. Counties with < 5 training storms use their state's value. Both stats are
+  reported because the target is heavily skewed: the median is MAE-optimal, the mean RMSE-optimal.
+  Not `hist_mean_frac_365d`: that is an everyday outage rate, not a storm peak (a strawman).
+- **Persistence**: the county's most recent storm whose label window ended strictly before this
+  storm's issue time; falls back to mean climatology. It may use earlier storms from the same
+  evaluation year (their outcome is known by then), the same rule as `hist_storm_peak_*`.
+  `tests/test_baselines.py` checks that labels at or after issue time cannot change a prediction.
+- Scored on the 2023 validation block only; 2024 stays untouched until the final run.
+  Results: `results/metrics/baselines_val.parquet`. Validation 2023, n = 2,519 rows (252 in the top
+  decile); errors in percentage points of county customers:
+
+  | model | MAE | RMSE | MAE top decile | bias |
+  |---|---|---|---|---|
+  | climatology (mean) | 2.455 | **5.114** | **10.346** | +0.036 |
+  | climatology (median) | **1.952** | 5.344 | 12.322 | −1.536 |
+  | persistence | 2.817 | 6.502 | 10.695 | −0.128 |
+
+  Persistence never needed its fallback (every 2023 county-storm had an earlier storm).
+  **Bar for LightGBM:** MAE < 1.95, RMSE < 5.11, top-decile MAE < 10.35, all on the same block.
+
 ## 2026-10-26 — FIX: history features leaked the future for storms issued before 2019
 - The panel builder indexes the outage series from 2019-01-01. The storm issued
   2018-12-31 05:30 got slot index −74, and `vals[0:-74]` in `history_features` took almost the

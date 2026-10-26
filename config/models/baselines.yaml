@@ -1,0 +1,11 @@
+# Trivial baselines (Phase 2). LightGBM has to beat both on the validation block, or something is
+# wrong with the features. Log any change in docs/decisions.md.
+
+target: peak_frac
+
+climatology:            # predict the county's typical storm peak over its TRAINING storms
+  stats: [mean, median] # both are reported: the mean is RMSE-optimal, the median MAE-optimal
+  min_storms: 5         # a county with fewer training storms uses its state's value instead
+
+persistence:            # predict the county's most recent storm whose window had ENDED by issue time
+  fallback_stat: mean   # no earlier storm for this county -> climatology (this stat)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from functools import lru_cache
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -168,6 +169,25 @@ class FeaturesCfg(_Strict):
         return self
 
 
+# ---------------- models/baselines.yaml ----------------
+Stat = Literal["mean", "median"]
+
+
+class ClimatologyCfg(_Strict):
+    stats: list[Stat] = Field(min_length=1)
+    min_storms: int = Field(ge=1)
+
+
+class PersistenceCfg(_Strict):
+    fallback_stat: Stat
+
+
+class BaselinesCfg(_Strict):
+    target: str
+    climatology: ClimatologyCfg
+    persistence: PersistenceCfg
+
+
 def _read(name: str) -> dict:
     with open(CONFIG_DIR / name) as f:
         return yaml.safe_load(f)
@@ -191,6 +211,11 @@ def load_splits() -> SplitsCfg:
 @lru_cache
 def load_features() -> FeaturesCfg:
     return FeaturesCfg(**_read("features.yaml"))
+
+
+@lru_cache
+def load_baselines() -> BaselinesCfg:
+    return BaselinesCfg(**_read("models/baselines.yaml"))
 
 
 def config_hash(*cfgs: BaseModel) -> str:
