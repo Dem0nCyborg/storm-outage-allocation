@@ -139,6 +139,35 @@ class SplitsCfg(_Strict):
     grouped_cv: GroupedCvCfg
 
 
+# ---------------- features.yaml ----------------
+class FeatureSetCfg(_Strict):
+    exclude_prefixes: list[str] = Field(default_factory=list)
+
+
+class FeaturesCfg(_Strict):
+    prefixes: list[str] = Field(min_length=1)
+    drop: dict[str, str]  # column -> reason it is not a model input
+    categorical: list[str]
+    sets: dict[str, FeatureSetCfg] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> FeaturesCfg:
+        pref = tuple(self.prefixes)
+        for name, s in self.sets.items():
+            unknown = set(s.exclude_prefixes) - set(self.prefixes)
+            if unknown:
+                raise ValueError(f"feature set {name!r} excludes unknown prefixes {unknown}")
+        stray = [c for c in [*self.drop, *self.categorical] if not c.startswith(pref)]
+        if stray:
+            raise ValueError(
+                f"columns without a feature prefix can't be dropped/categorical: {stray}"
+            )
+        both = set(self.drop) & set(self.categorical)
+        if both:
+            raise ValueError(f"columns both dropped and categorical: {both}")
+        return self
+
+
 def _read(name: str) -> dict:
     with open(CONFIG_DIR / name) as f:
         return yaml.safe_load(f)
@@ -157,6 +186,11 @@ def load_targets() -> TargetsCfg:
 @lru_cache
 def load_splits() -> SplitsCfg:
     return SplitsCfg(**_read("splits.yaml"))
+
+
+@lru_cache
+def load_features() -> FeaturesCfg:
+    return FeaturesCfg(**_read("features.yaml"))
 
 
 def config_hash(*cfgs: BaseModel) -> str:

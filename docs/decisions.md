@@ -12,6 +12,38 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-10-26 — FIX: history features leaked the future for storms issued before 2019
+- The panel builder indexes the outage series from 2019-01-01. The storm issued
+  2018-12-31 05:30 got slot index −74, and `vals[0:-74]` in `history_features` took almost the
+  whole 2019–2024 series instead of nothing. All `hist_*` features of its 37 rows (train block
+  only) were computed from the future.
+- Found because the train block showed 0.0% missing `hist_*` where ~0.3% was expected.
+- Fix: clamp the index at 0 in `features/build.py` (no history → NaN, `hist_missing_frac_365d` = 1).
+  Regression test in `tests/test_leakage.py`; the old leakage test only used positive indices.
+- Panel rebuilt with `make data`. No effect on val/test rows.
+
+## 2026-10-26 — Phase 2 feature sets (`config/features.yaml`, `src/outage/features/tabular.py`)
+- **Selected by prefix** (`county_`, `hist_`, `pre_`, `fc_`, `cal_`) minus a drop list with a
+  reason per column. Never listed by hand in model code. Keys, metadata and labels carry no
+  feature prefix, and a second guard (`NEVER_FEATURES`, checked against `panel.LABEL_COLS`)
+  raises if one is ever selected. `tests/test_features.py` pins the exact lists below, so changing
+  what a model sees has to be a visible edit.
+- **Two sets, every model runs on both:** `full` (38 features) and `pre_storm` (24: no `fc_*`).
+  The gap measures what the perfect-forecast weather is worth.
+- **Dropped (6):**
+  - `pre_weather_hours`, `fc_weather_hours` — bookkeeping (hours fetched), not weather.
+  - `hist_days_available` — 365 for every storm after early 2020; only says where in early 2019 a
+    storm falls, i.e. a disguised date.
+  - `cal_year` — a time split asks trees to extrapolate to an unseen year.
+  - `pre_pressure_last`, `fc_min_pressure` — absolute *surface* pressure mostly encodes county
+    elevation (a county ID in disguise); the 24h change and `fc_pressure_drop` keep the signal.
+    Alternative: keep them and let lat/lon absorb elevation; rejected as a likely spurious split.
+- **`fc_storm_type` is categorical with fixed levels** = sorted `targets.yaml` event types, so
+  LightGBM's integer codes are identical in every split, storm and the demo app. An unknown type
+  raises instead of becoming a new code.
+- Note: `fc_storm_type` and `fc_duration_h` come from NOAA event types and times, i.e. they are part
+  of the perfect-forecast assumption, and they leave with the `fc_` group in `pre_storm`.
+
 ## 2026-10-26 — Phase 2 splits (`config/splits.yaml`, `src/outage/evaluation/splits.py`)
 - **Unit of splitting is the storm.** Counties in one storm share its weather and the utility's
   response; a storm on both sides of a split leaks the answer. Every split is checked with
