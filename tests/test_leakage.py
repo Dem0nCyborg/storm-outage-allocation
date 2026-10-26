@@ -28,6 +28,18 @@ def test_history_features_ignore_data_from_issue_time_on():
     assert changed["hist_now_frac"] != before["hist_now_frac"]
 
 
+def test_history_before_the_series_starts_is_empty_not_wrapped():
+    """A storm issued before Jan 1, 2019 gets a negative index; it must not wrap to the end."""
+    vals = RNG.integers(1, 500, size=40_000).astype(float)
+    out = fb.history_features(vals, -74, customers=10_000)
+    assert out["hist_days_available"] == 0
+    assert out["hist_missing_frac_365d"] == 1.0
+    others = {
+        k: v for k, v in out.items() if k not in ("hist_days_available", "hist_missing_frac_365d")
+    }
+    assert others and all(np.isnan(v) for v in others.values())  # nothing read from the series
+
+
 def _weather(start="2020-08-01", hours=24 * 8):
     idx = pd.date_range(start, periods=hours, freq="h")
     cols = ["temperature_2m", "precipitation", "snowfall", "wind_speed_10m", "wind_gusts_10m",

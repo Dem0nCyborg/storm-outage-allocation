@@ -29,7 +29,13 @@ GUST_THRESHOLDS_KT = (35, 50)
 
 # ---------------------------------------------------------------- outage history (grid)
 def history_features(vals: np.ndarray, issue_idx: int, customers: int) -> dict:
-    """Features from the county's 15-min series using vals[:issue_idx] only."""
+    """Features from the county's 15-min series using vals[:issue_idx] only.
+
+    issue_idx < 0 means the storm was issued before the series starts (e.g. Dec 31, 2018 for a
+    Jan 1, 2019 event): there is no history. Without the clamp, vals[0:-74] would silently take
+    almost the WHOLE series -- i.e. the future.
+    """
+    issue_idx = max(issue_idx, 0)
     lo = max(0, issue_idx - HIST_DAYS * SLOTS_PER_DAY)
     past = vals[lo:issue_idx] / customers
     out = {"hist_days_available": len(past) / SLOTS_PER_DAY}
