@@ -22,5 +22,8 @@ categorical: [fc_storm_type]
 sets:
   full:
     exclude_prefixes: []
+  full_no_noaa:              # ABLATION: full minus the two fc_ columns derived from NOAA reports.
+    exclude_prefixes: []     # fc_duration_h is the span of the storm's damage reports, so it may
+    exclude_columns: [fc_duration_h, fc_storm_type]  # partly count damage (decisions.md)
   pre_storm:                 # what is known at issue time without a weather forecast
     exclude_prefixes: [fc_]

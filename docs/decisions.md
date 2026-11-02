@@ -12,6 +12,34 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-02 — Significance and the NOAA-column ablation (`evaluation/bootstrap.py`)
+- **Storm bootstrap** (`config/evaluation.yaml`): 2,000 resamples of the 230 validation storms
+  with replacement, keeping all counties of a drawn storm (counties in one storm share weather and
+  utility response, so rows are not independent; a row bootstrap would give falsely narrow
+  intervals, which `tests/test_bootstrap.py` checks). Comparisons are **paired**: model minus
+  reference on the same resample. 95% percentile intervals; an interval that excludes 0 is called
+  a result, otherwise "no clear difference".
+- **Ablation set `full_no_noaa`**: `full` minus `fc_duration_h` and `fc_storm_type`, the two `fc_`
+  columns derived from NOAA reports rather than weather. Decision rule: if dropping them makes no
+  clear difference, drop them from `full` (cleaner perfect-forecast story); if it clearly hurts,
+  keep them but report the share of the gain they carry as partly post-hoc.
+- Every model's validation predictions are now saved (`results/metrics/predictions_val.parquet`),
+  also the input for the predicted-vs-actual maps.
+- **Results** (`results/metrics/bootstrap_diffs_val.parquet`; 230 storms; difference in
+  percentage points, 95% interval):
+  - full log vs. climatology median: better on all three metrics (MAE −0.10 [−0.19, −0.04],
+    RMSE −0.25 [−0.42, −0.03], top decile −0.57 [−1.19, −0.03]).
+  - full raw vs. climatology mean: better on RMSE (−0.50 [−0.91, −0.06]) and top decile
+    (−1.63 [−2.97, −0.53], −16%); MAE not distinguishable (−0.07 [−0.22, +0.08]).
+  - full raw vs. persistence: better on all three.
+  - pre_storm vs. climatology: no clear difference on any metric (raw is even worse on MAE).
+    Without the weather forecast, the features add nothing over county averages.
+  - full vs. pre_storm: better on all metrics for both transforms, so the forecast is what helps.
+  - **Ablation: dropping `fc_duration_h` + `fc_storm_type` makes no clear difference** for either
+    transform. Borderline for log (about 1.5–1.9% worse, worse in 96% of resamples, intervals
+    just touching 0); clearly nothing for raw. Without them, `fc_max_gust` takes over their gain.
+  - By the rule above, the two columns go out of `full`.
+
 ## 2026-10-26 — Phase 2 LightGBM point model (`models/lgbm_point.py`, `config/models/lgbm_point.yaml`)
 - **File name (deviation):** roadmap says `models/baseline.py`; named `lgbm_point.py` instead, since
   "baseline" already means the trivial climatology/persistence models in `models/naive.py`.

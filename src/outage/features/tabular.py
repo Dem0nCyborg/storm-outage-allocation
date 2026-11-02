@@ -5,12 +5,13 @@ with a feature prefix (county_, hist_, pre_, fc_, cal_), minus an explicit drop 
 for each. Columns are never listed by hand, so a feature added to the panel is picked up
 automatically and a renamed one can't silently go missing from one model but not another.
 
-Two named feature sets, and every model is run on both:
+Named feature sets, and every model is run on each:
 
-* ``full``      -- everything, including the perfect-forecast ``fc_*`` weather
-* ``pre_storm`` -- only what is known at issue time without a weather forecast (no ``fc_*``)
+* ``full``         -- everything, including the perfect-forecast ``fc_*`` weather
+* ``full_no_noaa`` -- ablation: ``full`` minus the fc_ columns derived from NOAA reports
+* ``pre_storm``    -- only what is known at issue time without a weather forecast (no ``fc_*``)
 
-The gap between them is what a weather forecast is worth to the model.
+The gap between full and pre_storm is what a weather forecast is worth to the model.
 
 Usage::
 
@@ -78,8 +79,15 @@ def feature_set(
     if name not in cfg.sets:
         raise KeyError(f"unknown feature set {name!r}; configured: {sorted(cfg.sets)}")
     excluded = tuple(cfg.sets[name].exclude_prefixes)
+    excluded_cols = set(cfg.sets[name].exclude_columns)
     prefixed = [c for c in columns if c.startswith(tuple(cfg.prefixes))]
-    keep = [c for c in prefixed if c not in cfg.drop and not (excluded and c.startswith(excluded))]
+    keep = [
+        c
+        for c in prefixed
+        if c not in cfg.drop
+        and c not in excluded_cols
+        and not (excluded and c.startswith(excluded))
+    ]
     leaked = sorted(set(keep) & NEVER_FEATURES)
     if leaked:
         raise ValueError(f"key/meta/label columns selected as features: {leaked}")

@@ -92,26 +92,41 @@ def make_baselines(cfg: BaselinesCfg | None = None) -> list[Climatology | Persis
     return [*clim, Persistence(fallback, c.target)]
 
 
-def evaluate(panel: pd.DataFrame, final: bool = False) -> pd.DataFrame:
-    """Fit on the training block and score on validation (final=False) or test (final=True)."""
-    from outage.evaluation.metrics import point_metrics
+def fit_predict(
+    panel: pd.DataFrame, final: bool = False
+) -> tuple[pd.DataFrame, dict[str, np.ndarray], dict[str, float]]:
+    """Fit every baseline on the training block and predict the validation block (final=False)
+    or the test block (final=True). Returns (evaluation rows, {name: predictions},
+    {name: % of rows that used the persistence fallback})."""
     from outage.evaluation.splits import time_split
 
     split = time_split(panel, final=final)
     train = panel.iloc[split.train]
-    part = "test" if final else "val"
     ev = panel.iloc[split.test if final else split.val]
-    target = load_baselines().target
-    rows = []
+    preds, fallback = {}, {}
     for model in make_baselines():
         if isinstance(model, Persistence):
             model.fit(train, history=panel)
         else:
             model.fit(train)
-        pred = model.predict(ev)
-        row = {"model": model.name, "eval_block": part, **point_metrics(ev[target], pred)}
+        preds[model.name] = model.predict(ev)
         if isinstance(model, Persistence):
-            row["fallback_pct"] = round(100 * model.used_fallback_.mean(), 1)
+            fallback[model.name] = round(100 * model.used_fallback_.mean(), 1)
+    return ev, preds, fallback
+
+
+def evaluate(panel: pd.DataFrame, final: bool = False) -> pd.DataFrame:
+    """Fit on the training block and score on validation (final=False) or test (final=True)."""
+    from outage.evaluation.metrics import point_metrics
+
+    ev, preds, fallback = fit_predict(panel, final=final)
+    target = load_baselines().target
+    rows = []
+    for name, pred in preds.items():
+        row = {"model": name, "eval_block": "test" if final else "val"}
+        row |= point_metrics(ev[target], pred)
+        if name in fallback:
+            row["fallback_pct"] = fallback[name]
         rows.append(row)
     return pd.DataFrame(rows)
 

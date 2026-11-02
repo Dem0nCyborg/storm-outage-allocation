@@ -11,8 +11,10 @@ Caveat for the report: the validation block is used for early stopping and the g
 LightGBM's validation scores are slightly optimistic next to the untuned baselines. The
 unbiased comparison is the one-time test run on 2024 at the end of Phase 2.
 
-Run ``python -m outage.models.lgbm_point``. Writes the results table and the full grid to
-``results/metrics/`` and the chosen boosters to ``models/lgbm_point/`` (git-ignored).
+Run ``python -m outage.models.lgbm_point``. Writes the results table, the full grid, gain
+importance and every model's validation predictions (``predictions_val.parquet``, the input of
+``python -m outage.evaluation.bootstrap``) to ``results/metrics/``, and the chosen boosters to
+``models/lgbm_point/`` (git-ignored).
 """
 
 from __future__ import annotations
@@ -154,6 +156,28 @@ def run(
     return best_rows, grid, models
 
 
+def predictions_val(panel: pd.DataFrame, models: dict, cfg: LgbmPointCfg | None = None):
+    """One row per validation storm-county: keys, the true target, and the prediction of every
+    chosen LightGBM model and every baseline (columns named like the results table). This is
+    the input for the storm bootstrap and the predicted-vs-actual maps."""
+    from outage.evaluation.splits import time_split
+    from outage.features.tabular import feature_set, make_X
+    from outage.models.naive import fit_predict
+
+    cfg = cfg or load_lgbm_point()
+    val = panel.iloc[time_split(panel).val]
+    out = val[["storm_id", "fips", "issue_time", cfg.target]].reset_index(drop=True)
+    base_rows, base_preds, _ = fit_predict(panel)
+    if not np.array_equal(base_rows["storm_id"].to_numpy(), out["storm_id"].to_numpy()):
+        raise RuntimeError("baseline and LightGBM validation rows are not aligned")
+    for name, p in base_preds.items():
+        out[name] = p
+    for (fs_name, kind), m in models.items():
+        X = make_X(val, feature_set(panel.columns, fs_name))
+        out[f"lgbm_{fs_name}_{kind}"] = predict(m, X, Transform(kind, cfg.log_eps))
+    return out
+
+
 def importance(models: dict) -> pd.DataFrame:
     """Gain importance of each chosen model, as % of that model's total gain."""
     out = []
@@ -183,6 +207,8 @@ def main() -> None:
     grid.to_parquet(paths.METRICS_DIR / "lgbm_point_grid_val.parquet", index=False)
     imp = importance(models)
     imp.to_parquet(paths.METRICS_DIR / "lgbm_point_importance.parquet", index=False)
+    preds = predictions_val(panel, models, cfg).assign(config_hash=h)
+    preds.to_parquet(paths.METRICS_DIR / "predictions_val.parquet", index=False)
     model_dir = paths.MODELS_DIR / "lgbm_point"
     model_dir.mkdir(parents=True, exist_ok=True)
     for (fs_name, kind), m in models.items():

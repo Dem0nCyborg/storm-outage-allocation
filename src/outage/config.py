@@ -143,6 +143,7 @@ class SplitsCfg(_Strict):
 # ---------------- features.yaml ----------------
 class FeatureSetCfg(_Strict):
     exclude_prefixes: list[str] = Field(default_factory=list)
+    exclude_columns: list[str] = Field(default_factory=list)
 
 
 class FeaturesCfg(_Strict):
@@ -158,7 +159,8 @@ class FeaturesCfg(_Strict):
             unknown = set(s.exclude_prefixes) - set(self.prefixes)
             if unknown:
                 raise ValueError(f"feature set {name!r} excludes unknown prefixes {unknown}")
-        stray = [c for c in [*self.drop, *self.categorical] if not c.startswith(pref)]
+        set_cols = [c for s in self.sets.values() for c in s.exclude_columns]
+        stray = [c for c in [*self.drop, *self.categorical, *set_cols] if not c.startswith(pref)]
         if stray:
             raise ValueError(
                 f"columns without a feature prefix can't be dropped/categorical: {stray}"
@@ -186,6 +188,18 @@ class BaselinesCfg(_Strict):
     target: str
     climatology: ClimatologyCfg
     persistence: PersistenceCfg
+
+
+# ---------------- evaluation.yaml ----------------
+class BootstrapCfg(_Strict):
+    n_resamples: int = Field(ge=100)
+    seed: int
+    level: float = Field(gt=0, lt=1)
+
+
+class EvaluationCfg(_Strict):
+    bootstrap: BootstrapCfg
+    comparisons: list[tuple[str, str]]
 
 
 # ---------------- models/lgbm_point.yaml ----------------
@@ -239,6 +253,11 @@ def load_features() -> FeaturesCfg:
 @lru_cache
 def load_baselines() -> BaselinesCfg:
     return BaselinesCfg(**_read("models/baselines.yaml"))
+
+
+@lru_cache
+def load_evaluation() -> EvaluationCfg:
+    return EvaluationCfg(**_read("evaluation.yaml"))
 
 
 @lru_cache

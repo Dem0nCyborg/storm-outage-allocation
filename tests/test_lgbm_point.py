@@ -128,6 +128,21 @@ def test_end_to_end_on_a_synthetic_panel():
     assert (top_full == "fc_max_gust").all()
 
 
+def test_validation_predictions_table():
+    p = _panel()
+    cfg = _small_cfg()
+    best, _, models = lp.run(p, cfg)
+    pred = lp.predictions_val(p, models, cfg)
+    lgbm_cols = [f"lgbm_{f}_{t}" for f in cfg.feature_sets for t in cfg.transforms]
+    base_cols = ["climatology_mean", "climatology_median", "persistence"]
+    assert set(lgbm_cols + base_cols) <= set(pred.columns)
+    assert pred[lgbm_cols + base_cols].notna().all().all()
+    # the saved predictions reproduce the reported MAE exactly
+    for _, b in best.iterrows():
+        col = f"lgbm_{b['feature_set']}_{b['transform']}"
+        assert np.abs(pred[col] - pred["peak_frac"]).mean() == pytest.approx(b["mae"])
+
+
 def test_labels_and_keys_never_reach_the_model():
     p = _panel()
     _, _, models = lp.run(p, _small_cfg())
@@ -140,6 +155,7 @@ def test_labels_and_keys_never_reach_the_model():
 @needs_data
 def test_real_panel_quick_fit():
     p = pd.read_parquet(paths.PANEL)
-    best, _, _ = lp.run(p, _small_cfg())
-    assert len(best) == 4
+    cfg = _small_cfg()
+    best, _, _ = lp.run(p, cfg)
+    assert len(best) == len(cfg.feature_sets) * len(cfg.transforms)
     assert best[["mae", "rmse", "mae_top_decile"]].notna().all().all()

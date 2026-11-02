@@ -58,6 +58,9 @@ def test_feature_sets_are_exactly_the_pinned_lists():
     assert sorted(pre.columns) == sorted(PRE_STORM)
     assert sorted(full.dropped) == sorted(DROPPED)
     assert len(full) == 38 and len(pre) == 24
+    no_noaa = tb.feature_set(p.columns, "full_no_noaa")
+    assert sorted(no_noaa.columns) == sorted(set(FULL) - {"fc_duration_h", "fc_storm_type"})
+    assert no_noaa.categorical == ()
 
 
 def test_pre_storm_is_full_without_the_forecast_group():
@@ -145,6 +148,7 @@ def test_make_X_does_not_modify_the_panel():
     "bad",
     [
         {"sets": {"x": {"exclude_prefixes": ["wx_"]}}},  # excludes an unknown prefix
+        {"sets": {"x": {"exclude_columns": ["peak_frac"]}}},  # set excludes a non-feature column
         {"drop": {"peak_frac": "label"}},  # drop entry without a feature prefix
         {"categorical": ["cal_year"]},  # both dropped and categorical
     ],
