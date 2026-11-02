@@ -12,6 +12,42 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-10-26 — Phase 2 LightGBM point model (`models/lgbm_point.py`, `config/models/lgbm_point.yaml`)
+- **File name (deviation):** roadmap says `models/baseline.py`; named `lgbm_point.py` instead, since
+  "baseline" already means the trivial climatology/persistence models in `models/naive.py`.
+- **Target transforms compared:** raw `peak_frac` (L2 → predicts the conditional mean) vs.
+  `log(peak_frac + 1e-4)` (L2 → roughly the conditional median). Not `log1p`: on a fraction whose
+  median is 0.005, `log1p(y) ≈ y`, so it changes nothing. ε = 1e-4 is ~1/50 of the median and keeps
+  the 1.6% exact zeros finite. Predictions are mapped back and clipped to [0, 1].
+- **Both feature sets** (`full`, `pre_storm`) × both transforms = 4 models, each tuned on its own.
+- **Tuning:** 3 × 3 grid over `num_leaves` {15, 31, 63} × `min_child_samples` {20, 50, 100};
+  fixed learning rate 0.03, row/column subsampling 0.8, L2 regularisation 1, up to 5,000 rounds
+  with early stopping after 200. Early stopping **and** the grid choice use the model's own
+  training loss on 2023; we do not tune to a metric the model was not trained for. All metrics
+  are still reported on the original scale.
+- **Caveat:** 2023 is used for early stopping and grid selection, so LightGBM's 2023 scores are
+  slightly optimistic next to the untuned baselines. The unbiased comparison is the one-time 2024
+  test run at the end of Phase 2.
+- `deterministic=True`, `force_row_wise=True`, seed 535 → reruns give identical models.
+- Results: `results/metrics/lgbm_point_val.parquet` (+ full grid and gain importance).
+  Validation 2023, n = 2,519; errors in percentage points of county customers. Each model is
+  compared with the baseline that targets the same statistic (raw/L2 -> mean, log -> median):
+
+  | model | MAE | RMSE | MAE top decile | bias | vs. its baseline (MAE / RMSE / top decile) |
+  |---|---|---|---|---|---|
+  | lgbm full raw | 2.388 | **4.611** | **8.714** | +0.385 | −3% / −10% / −16% vs. clim. mean |
+  | lgbm full log | **1.849** | 5.098 | 11.757 | −1.533 | −5% / −5% / −5% vs. clim. median |
+  | lgbm pre_storm raw | 2.559 | 4.928 | 9.691 | +0.352 | +4% / −4% / −6% vs. clim. mean |
+  | lgbm pre_storm log | 1.933 | 5.268 | 12.213 | −1.573 | −1% / −1% / −1% vs. clim. median |
+
+- **Reading:** LightGBM beats the matching baseline on every metric (full set), but by small
+  margins, on the block it was tuned on. The weather forecast is worth little on top of pre-storm
+  information (full vs. pre_storm RMSE −6%). Not yet tested for significance (bootstrap over storms).
+- **Importance (gain):** `fc_max_gust` is first in both full models (physically sensible).
+  `fc_duration_h` is second/third: it is the NOAA report span of the storm cluster, so it partly
+  counts damage reports (more downed lines -> more reports -> longer span). Needs an ablation.
+  Pre-storm models lead with season/hour (`cal_doy_sin`, `cal_hour`), i.e. storm type by season.
+
 ## 2026-10-26 — Phase 2 metrics and trivial baselines
 - **Metrics** (`evaluation/metrics.py`), always on the original `peak_frac` scale whatever the model
   trains on: MAE, RMSE, bias, and **MAE on the top decile**, defined as the rows whose *true*

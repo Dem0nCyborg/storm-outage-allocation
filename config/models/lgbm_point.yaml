@@ -1,0 +1,26 @@
+# LightGBM point forecast of peak_frac (Phase 2). Log any change in docs/decisions.md.
+#
+# Every (feature set x target transform) pair is tuned on its own: early stopping and the grid
+# choice both use the model's training loss (L2 on the transformed target) on the validation
+# block. All reported metrics are on the original peak_frac scale (evaluation/metrics.py).
+
+target: peak_frac
+feature_sets: [full, pre_storm]   # config/features.yaml
+transforms: [raw, log]            # raw: L2 on peak_frac (predicts the mean)
+                                  # log: L2 on log(peak_frac + log_eps) (predicts ~ the median)
+log_eps: 1.0e-4                   # ~1/50 of the median peak_frac (0.5%); keeps exact zeros finite
+seed: 535
+
+max_rounds: 5000
+early_stopping_rounds: 200
+
+fixed:                            # same for every fit
+  learning_rate: 0.03
+  subsample: 0.8
+  subsample_freq: 1               # without this LightGBM ignores subsample
+  colsample_bytree: 0.8
+  reg_lambda: 1.0
+
+grid:                             # every combination is tried (3 x 3 = 9 fits per pair)
+  num_leaves: [15, 31, 63]
+  min_child_samples: [20, 50, 100]

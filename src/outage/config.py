@@ -188,6 +188,29 @@ class BaselinesCfg(_Strict):
     persistence: PersistenceCfg
 
 
+# ---------------- models/lgbm_point.yaml ----------------
+class LgbmPointCfg(_Strict):
+    target: str
+    feature_sets: list[str] = Field(min_length=1)
+    transforms: list[Literal["raw", "log"]] = Field(min_length=1)
+    log_eps: float = Field(gt=0)
+    seed: int
+    max_rounds: int = Field(gt=0)
+    early_stopping_rounds: int = Field(gt=0)
+    fixed: dict[str, int | float]
+    grid: dict[str, list[int | float]] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _grid_ok(self) -> LgbmPointCfg:
+        both = set(self.fixed) & set(self.grid)
+        if both:
+            raise ValueError(f"parameters both fixed and in the grid: {both}")
+        empty = [k for k, v in self.grid.items() if not v]
+        if empty:
+            raise ValueError(f"empty grid values for: {empty}")
+        return self
+
+
 def _read(name: str) -> dict:
     with open(CONFIG_DIR / name) as f:
         return yaml.safe_load(f)
@@ -216,6 +239,11 @@ def load_features() -> FeaturesCfg:
 @lru_cache
 def load_baselines() -> BaselinesCfg:
     return BaselinesCfg(**_read("models/baselines.yaml"))
+
+
+@lru_cache
+def load_lgbm_point() -> LgbmPointCfg:
+    return LgbmPointCfg(**_read("models/lgbm_point.yaml"))
 
 
 def config_hash(*cfgs: BaseModel) -> str:

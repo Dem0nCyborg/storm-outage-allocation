@@ -14,6 +14,9 @@ uv run pre-commit install
 make test                  # should pass on a fresh clone
 ```
 
+**macOS:** LightGBM needs OpenMP, which macOS doesn't ship. Run `brew install libomp` once,
+or importing LightGBM fails with `Library not loaded: @rpath/libomp.dylib`.
+
 Phase 3 adds PyTorch: `uv add torch` (on the GPU machine, pick the CUDA build that matches its driver).
 
 ## Phase 0: data
