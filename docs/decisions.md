@@ -12,6 +12,41 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-02 — Phase 2 one-time test on 2024 (`evaluation/final_test.py`)
+- **Protocol (fixed before looking):** out-of-range check on every feature first (features only);
+  then refit on 2019–2023 with the settings chosen on 2023 (num_leaves, min_child_samples and the
+  early-stopped number of rounds, used unscaled; the config hash must match the tuning run);
+  baselines refit on 2019–2023; score 2024 once; same storm bootstrap; verdicts next to 2023.
+  The script refuses a second run without `--rerun`. Nothing was changed after seeing the scores.
+- **Out-of-range check passed:** no feature within 10 pp of the stop line; largest shift
+  `pre_snow_72h` (5.1% of 2024 rows outside the 2019–23 1st–99th range vs. 1.0% expected), a
+  snowier pre-storm season, not an artifact.
+- **2024 scores** (2,903 rows, 240 storms; percentage points of county customers):
+
+  | model | MAE | RMSE | MAE top decile | bias |
+  |---|---|---|---|---|
+  | climatology mean | 2.923 | 6.095 | 14.137 | −0.654 |
+  | climatology median | 2.604 | 6.582 | 16.313 | −2.223 |
+  | persistence | 3.965 | 8.291 | 15.206 | −0.201 |
+  | **lgbm full raw** | 2.676 | **5.653** | **12.652** | −0.583 |
+  | **lgbm full log** | **2.460** | 6.363 | 15.613 | −2.136 |
+  | lgbm pre_storm raw | 2.953 | 6.139 | 14.163 | −0.656 |
+  | lgbm pre_storm log | 2.591 | 6.588 | 16.361 | −2.278 |
+
+- **Verdicts (95% storm bootstrap), 2023 → 2024: 17 of 21 the same, 4 changed, 0 reversed.**
+  - full raw vs. climatology mean: MAE −12.6% → −8.5%, RMSE −10.2% → −7.3% (clear both years);
+    top decile −7.5% (not clear) → **−10.5% (clear)**.
+  - full log vs. climatology median: MAE −4.7% → −5.5%, RMSE −4.7% → −3.3% (clear); top decile
+    → −4.3% (clear on 2024).
+  - full raw vs. persistence: better on all three on 2024 (MAE −32.5%).
+  - full vs. pre_storm: better on all metrics on 2024 for both transforms.
+  - pre_storm vs. climatology: no clear difference on any metric (raw MAE +1.0%).
+- **Reading:** the 2023 gains shrink somewhat on 2024 (expected: 2023 was used for tuning), but
+  every clear 2023 result holds, and on 2024 the full models also win on the largest outages.
+  2024 is harder for every model (larger outages; all biases negative, i.e. under-prediction).
+  The headline for the report is the 2024 number.
+- Reproduce: `uv run python -m outage.evaluation.final_test` (after `make train` and `make eval`).
+
 ## 2026-11-02 — Phase 2 make targets (`scripts/`, Makefile)
 - Thin wrappers, as in the roadmap's repository layout; every step also runs alone.
   - `make train` → `scripts/train_all.py`: baselines, then the LightGBM grid. Never touches 2024.
