@@ -12,18 +12,19 @@ drop:
   cal_year: a time split would ask the trees to extrapolate to a year they never saw
   pre_pressure_last: absolute SURFACE pressure mostly encodes county elevation; the 24h change carries the weather signal
   fc_min_pressure: absolute SURFACE pressure mostly encodes county elevation; fc_pressure_drop carries the weather signal
+  fc_duration_h: "span of the storm's NOAA damage reports, not weather, so it partly counts damage; dropping it made no clear difference (decisions.md, 2026-11-02)"
+  fc_storm_type: "dominant NOAA report type, not weather; dropped together with fc_duration_h (decisions.md, 2026-11-02)"
 
 # Categorical columns, with a FIXED category list so the integer codes LightGBM sees are identical
-# in every split, every storm and the demo app. fc_storm_type takes its levels from
+# in every split, every storm and the demo app. None at the moment: fc_storm_type, the only one,
+# is dropped. To bring it back, remove it from `drop` and list it here; its levels come from
 # targets.yaml storm_window.event_types.
-categorical: [fc_storm_type]
+categorical: []
 
-# Named feature sets. Every model is run on both (Phase 1 handover, section 8).
+# Named feature sets. Every model is run on each (Phase 1 handover, section 8).
+# A set can also drop single columns with `exclude_columns: [...]` (used for ablations).
 sets:
   full:
     exclude_prefixes: []
-  full_no_noaa:              # ABLATION: full minus the two fc_ columns derived from NOAA reports.
-    exclude_prefixes: []     # fc_duration_h is the span of the storm's damage reports, so it may
-    exclude_columns: [fc_duration_h, fc_storm_type]  # partly count damage (decisions.md)
   pre_storm:                 # what is known at issue time without a weather forecast
     exclude_prefixes: [fc_]

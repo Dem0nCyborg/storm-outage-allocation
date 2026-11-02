@@ -27,13 +27,26 @@ FORECAST = [
     "fc_max_gust", "fc_max_wind", "fc_mean_wind", "fc_hours_gust_ge_35kt",
     "fc_hours_gust_ge_50kt", "fc_total_precip", "fc_max_precip_1h", "fc_total_snow",
     "fc_freezing_precip", "fc_min_temp", "fc_pressure_drop", "fc_soil_moisture_max",
-    "fc_storm_type", "fc_duration_h",
 ]  # fmt: skip
 FULL = PRE_STORM + FORECAST
 DROPPED = [
     "hist_days_available", "pre_pressure_last", "pre_weather_hours",
     "fc_min_pressure", "fc_weather_hours", "cal_year",
+    "fc_duration_h", "fc_storm_type",  # NOAA-derived, dropped 2026-11-02
 ]  # fmt: skip
+
+
+def _cfg_with_storm_type():
+    """The real config with fc_storm_type switched back on as a categorical feature, to keep
+    testing the fixed-level machinery that make_X provides."""
+    cfg = load_features().model_copy(deep=True)
+    del cfg.drop["fc_storm_type"]
+    cfg.categorical = ["fc_storm_type"]
+    return cfg
+
+
+def _full_with_storm_type(columns):
+    return tb.feature_set(columns, "full", cfg=_cfg_with_storm_type())
 
 
 def _panel(n=40, seed=535) -> pd.DataFrame:
@@ -57,18 +70,24 @@ def test_feature_sets_are_exactly_the_pinned_lists():
     assert sorted(full.columns) == sorted(FULL)
     assert sorted(pre.columns) == sorted(PRE_STORM)
     assert sorted(full.dropped) == sorted(DROPPED)
-    assert len(full) == 38 and len(pre) == 24
-    no_noaa = tb.feature_set(p.columns, "full_no_noaa")
-    assert sorted(no_noaa.columns) == sorted(set(FULL) - {"fc_duration_h", "fc_storm_type"})
-    assert no_noaa.categorical == ()
+    assert len(full) == 36 and len(pre) == 24
+    assert full.categorical == ()
+
+
+def test_a_set_can_exclude_single_columns():
+    cfg = load_features().model_copy(deep=True)
+    cfg.sets["ablation"] = cfg.sets["full"].model_copy(update={"exclude_columns": ["fc_max_gust"]})
+    p = _panel()
+    cols = tb.feature_set(p.columns, "ablation", cfg=cfg).columns
+    assert sorted(cols) == sorted(set(FULL) - {"fc_max_gust"})
 
 
 def test_pre_storm_is_full_without_the_forecast_group():
     p = _panel()
     full, pre = tb.feature_set(p.columns, "full"), tb.feature_set(p.columns, "pre_storm")
     assert set(pre.columns) == {c for c in full.columns if not c.startswith("fc_")}
-    assert pre.categorical == ()  # fc_storm_type leaves with its group
-    assert full.categorical == ("fc_storm_type",)
+    assert pre.categorical == ()
+    assert _full_with_storm_type(p.columns).categorical == ("fc_storm_type",)
 
 
 def test_no_key_meta_or_label_column_is_ever_a_feature():
@@ -106,7 +125,7 @@ def test_unknown_set_name_is_an_error():
 def test_storm_type_codes_are_identical_across_slices():
     """LightGBM sees integer codes. A test block with fewer storm types must not shift them."""
     p = _panel()
-    fs = tb.feature_set(p.columns, "full")
+    fs = _full_with_storm_type(p.columns)
     a = tb.make_X(p[p["fc_storm_type"] == "Winter Storm"], fs)["fc_storm_type"]
     b = tb.make_X(p, fs)["fc_storm_type"]
     assert list(a.cat.categories) == list(b.cat.categories)
@@ -119,14 +138,14 @@ def test_unknown_storm_type_is_an_error():
     p["fc_storm_type"] = p["fc_storm_type"].astype(str)
     p.loc[p.index[0], "fc_storm_type"] = "Sharknado"
     with pytest.raises(ValueError, match="Sharknado"):
-        tb.make_X(p, tb.feature_set(p.columns, "full"))
+        tb.make_X(p, _full_with_storm_type(p.columns))
 
 
 def test_missing_storm_type_stays_missing():
     p = _panel()
     p["fc_storm_type"] = p["fc_storm_type"].astype(object)
     p.loc[p.index[0], "fc_storm_type"] = None
-    X = tb.make_X(p, tb.feature_set(p.columns, "full"))
+    X = tb.make_X(p, _full_with_storm_type(p.columns))
     assert X["fc_storm_type"].isna().sum() == 1
 
 
@@ -139,7 +158,7 @@ def test_non_numeric_feature_is_an_error():
 def test_make_X_does_not_modify_the_panel():
     p = _panel()
     before = p["fc_storm_type"].copy()
-    tb.make_X(p, tb.feature_set(p.columns, "full"))
+    tb.make_X(p, _full_with_storm_type(p.columns))
     pd.testing.assert_series_equal(p["fc_storm_type"], before)
 
 

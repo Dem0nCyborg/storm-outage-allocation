@@ -15,5 +15,4 @@ comparisons:
   - [lgbm_pre_storm_log, climatology_median]
   - [lgbm_full_raw, lgbm_pre_storm_raw]        # what the perfect-forecast weather is worth
   - [lgbm_full_log, lgbm_pre_storm_log]
-  - [lgbm_full_no_noaa_raw, lgbm_full_raw]     # ablation: positive = the NOAA-derived columns
-  - [lgbm_full_no_noaa_log, lgbm_full_log]     # (fc_duration_h, fc_storm_type) help
+# The NOAA-column ablation (2026-11-02) is recorded in decisions.md; its two columns are now dropped.

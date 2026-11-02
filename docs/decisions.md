@@ -38,7 +38,22 @@ Alternative considered: ... and why not.
   - **Ablation: dropping `fc_duration_h` + `fc_storm_type` makes no clear difference** for either
     transform. Borderline for log (about 1.5–1.9% worse, worse in 96% of resamples, intervals
     just touching 0); clearly nothing for raw. Without them, `fc_max_gust` takes over their gain.
-  - By the rule above, the two columns go out of `full`.
+  - **Applied:** both columns moved to the `drop` list in `config/features.yaml` (no
+    categorical features remain); `full` is now 36 features and the ablation set is removed.
+    The fixed-level categorical code stays and is still tested, so `fc_storm_type` can return
+    with one config edit. The comparisons above used the 38-feature `full`; the new `full` is
+    the old `full_no_noaa` (same columns, same seed), so its scores are that model's:
+    raw MAE 2.430 / RMSE 4.573 / top decile 8.850, log 1.876 / 5.175 / 11.977.
+    Bootstrap rerun for the 36-feature `full` (difference, 95% interval, percentage points):
+    - raw vs. climatology mean: RMSE −0.54 [−1.00, −0.01] (−10.6%), top decile −1.50
+      [−3.05, −0.31] (−14.5%); MAE no clear difference.
+    - log vs. climatology median: MAE −0.08 [−0.14, −0.03], RMSE −0.17 [−0.31, −0.01];
+      top decile no clear difference (−0.35 [−0.84, +0.07]).
+    - raw vs. persistence: better on all three (RMSE −29.7%).
+    - full vs. pre_storm: better on all three metrics for both transforms.
+  - **Phase 2 verdict on 2023:** each full model beats the baseline targeting the same statistic
+    on two of three metrics and is never worse; the margin is modest and comes from the weather
+    forecast (pre_storm alone is no better than county averages). Still to confirm on 2024.
 
 ## 2026-10-26 — Phase 2 LightGBM point model (`models/lgbm_point.py`, `config/models/lgbm_point.yaml`)
 - **File name (deviation):** roadmap says `models/baseline.py`; named `lgbm_point.py` instead, since

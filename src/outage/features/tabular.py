@@ -7,9 +7,8 @@ automatically and a renamed one can't silently go missing from one model but not
 
 Named feature sets, and every model is run on each:
 
-* ``full``         -- everything, including the perfect-forecast ``fc_*`` weather
-* ``full_no_noaa`` -- ablation: ``full`` minus the fc_ columns derived from NOAA reports
-* ``pre_storm``    -- only what is known at issue time without a weather forecast (no ``fc_*``)
+* ``full``      -- everything, including the perfect-forecast ``fc_*`` weather
+* ``pre_storm`` -- only what is known at issue time without a weather forecast (no ``fc_*``)
 
 The gap between full and pre_storm is what a weather forecast is worth to the model.
 
