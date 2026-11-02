@@ -159,7 +159,10 @@ def run(
 def predictions_val(panel: pd.DataFrame, models: dict, cfg: LgbmPointCfg | None = None):
     """One row per validation storm-county: keys, the true target, and the prediction of every
     chosen LightGBM model and every baseline (columns named like the results table). This is
-    the input for the storm bootstrap and the predicted-vs-actual maps."""
+    the input for the storm bootstrap and the predicted-vs-actual maps. The baselines are fit
+    on the same target as the LightGBM models (cfg.target), so the comparison stays like for
+    like when the target changes (robustness runs)."""
+    from outage.config import load_baselines
     from outage.evaluation.splits import time_split
     from outage.features.tabular import feature_set, make_X
     from outage.models.naive import fit_predict
@@ -167,7 +170,8 @@ def predictions_val(panel: pd.DataFrame, models: dict, cfg: LgbmPointCfg | None 
     cfg = cfg or load_lgbm_point()
     val = panel.iloc[time_split(panel).val]
     out = val[["storm_id", "fips", "issue_time", cfg.target]].reset_index(drop=True)
-    base_rows, base_preds, _ = fit_predict(panel)
+    base_cfg = load_baselines().model_copy(update={"target": cfg.target})
+    base_rows, base_preds, _ = fit_predict(panel, cfg=base_cfg)
     if not np.array_equal(base_rows["storm_id"].to_numpy(), out["storm_id"].to_numpy()):
         raise RuntimeError("baseline and LightGBM validation rows are not aligned")
     for name, p in base_preds.items():

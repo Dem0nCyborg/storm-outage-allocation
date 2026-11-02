@@ -12,6 +12,26 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-02 — Phase 2 robustness checks (`evaluation/robustness.py`)
+- Two variants (`config/evaluation.yaml`, `robustness:`), each rerunning baselines, the four tuned
+  LightGBM models and the storm bootstrap, next to a rerun of the main setup:
+  - **sustained_1h:** target `peak_sustained_1h_frac` (highest level held for a full hour), so
+    one-slot feed glitches can't set the peak. Baselines are refit on the same target.
+  - **no_spiky:** rows with `peak_spiky` removed from train and validation (1,212 of 12,707 train
+    rows, 231 of 2,519 validation rows; all 230 validation storms remain).
+- **Result: no conclusion reverses.** Of 21 comparison × metric verdicts, 17 are identical in all
+  three runs and 4 are borderline (a clear result in some runs, "no clear difference" in others,
+  always the same direction). Headline numbers, main / sustained_1h / no_spiky:
+  - full raw vs. climatology mean: MAE −12.6 / −14.5 / −13.2%, RMSE −10.2 / −10.4 / −11.0% (all
+    clear); top decile −7.5 / −8.4 / −8.3% (never clear).
+  - full log vs. climatology median: MAE −4.7 / −4.0 / −4.0%, RMSE −4.7 / −4.3 / −3.7% (all clear).
+  - full vs. pre_storm: better on MAE and RMSE in every run, for both transforms.
+  - pre_storm raw vs. climatology mean: −1.7 / −3.0 / −3.3% MAE (borderline): the pre-storm model
+    may be a few percent better than county averages, but it is at the edge of detectability.
+- Report line: the conclusions don't depend on the peak definition or on spiky feeds.
+- "Borderline" vs. "NO" is computed (`agreement()`): NO only when a clear result flips direction
+  or contradicts another variant's point estimate.
+
 ## 2026-11-02 — FIX: `hist_missing_frac_365d` was a year marker; dropped (35 features)
 - Found with the SHAP plot: the feature was the #3 driver of `lgbm_full_raw` and pushed **every**
   2023 row up (+0.58 pp on average, 100% of rows). Cause: its 365-day window for every 2023 storm

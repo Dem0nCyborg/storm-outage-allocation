@@ -16,3 +16,11 @@ comparisons:
   - [lgbm_full_raw, lgbm_pre_storm_raw]        # what the perfect-forecast weather is worth
   - [lgbm_full_log, lgbm_pre_storm_log]
 # The NOAA-column ablation (2026-11-02) is recorded in decisions.md; its two columns are now dropped.
+
+# Robustness checks (Phase 2): each variant reruns the baselines, the four LightGBM models and the
+# bootstrap comparisons above on a changed copy of the panel, next to the main run.
+robustness:
+  - name: sustained_1h            # target = highest level held for a full hour (Phase 1 labels),
+    target: peak_sustained_1h_frac  # so one-slot feed glitches can't set the peak
+  - name: no_spiky                # drop rows whose peak is a short spike (sustained < 25% of
+    drop_rows_where: peak_spiky   # the peak; ~9% of rows), from train and validation alike

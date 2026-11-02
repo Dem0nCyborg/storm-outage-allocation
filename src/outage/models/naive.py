@@ -93,7 +93,7 @@ def make_baselines(cfg: BaselinesCfg | None = None) -> list[Climatology | Persis
 
 
 def fit_predict(
-    panel: pd.DataFrame, final: bool = False
+    panel: pd.DataFrame, final: bool = False, cfg: BaselinesCfg | None = None
 ) -> tuple[pd.DataFrame, dict[str, np.ndarray], dict[str, float]]:
     """Fit every baseline on the training block and predict the validation block (final=False)
     or the test block (final=True). Returns (evaluation rows, {name: predictions},
@@ -104,7 +104,7 @@ def fit_predict(
     train = panel.iloc[split.train]
     ev = panel.iloc[split.test if final else split.val]
     preds, fallback = {}, {}
-    for model in make_baselines():
+    for model in make_baselines(cfg):
         if isinstance(model, Persistence):
             model.fit(train, history=panel)
         else:
@@ -115,12 +115,14 @@ def fit_predict(
     return ev, preds, fallback
 
 
-def evaluate(panel: pd.DataFrame, final: bool = False) -> pd.DataFrame:
+def evaluate(
+    panel: pd.DataFrame, final: bool = False, cfg: BaselinesCfg | None = None
+) -> pd.DataFrame:
     """Fit on the training block and score on validation (final=False) or test (final=True)."""
     from outage.evaluation.metrics import point_metrics
 
-    ev, preds, fallback = fit_predict(panel, final=final)
-    target = load_baselines().target
+    ev, preds, fallback = fit_predict(panel, final=final, cfg=cfg)
+    target = (cfg or load_baselines()).target
     rows = []
     for name, pred in preds.items():
         row = {"model": name, "eval_block": "test" if final else "val"}

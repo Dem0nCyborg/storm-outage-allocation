@@ -197,9 +197,29 @@ class BootstrapCfg(_Strict):
     level: float = Field(gt=0, lt=1)
 
 
+class RobustnessVariantCfg(_Strict):
+    name: str
+    target: str | None = None  # None = keep the main target
+    drop_rows_where: str | None = None  # a boolean panel column; True rows are removed
+
+    @model_validator(mode="after")
+    def _changes_something(self) -> RobustnessVariantCfg:
+        if self.target is None and self.drop_rows_where is None:
+            raise ValueError(f"robustness variant {self.name!r} changes nothing")
+        return self
+
+
 class EvaluationCfg(_Strict):
     bootstrap: BootstrapCfg
     comparisons: list[tuple[str, str]]
+    robustness: list[RobustnessVariantCfg] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_variants(self) -> EvaluationCfg:
+        names = [v.name for v in self.robustness]
+        if len(names) != len(set(names)) or "main" in names:
+            raise ValueError(f"robustness variant names must be unique and not 'main': {names}")
+        return self
 
 
 # ---------------- models/lgbm_point.yaml ----------------
