@@ -1,4 +1,4 @@
-.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan train eval app
+.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan train eval figures all app
 
 PY := uv run python
 
@@ -42,10 +42,18 @@ weather-plan:     ## how many Open-Meteo requests are still needed (fetches noth
 weather:          ## fetch hourly weather for storm windows (needs internet; resumable)
 	$(PY) -m outage.data.weather
 
-# ---------- later phases (placeholders) ----------
-train:
+# ---------- Phase 2+: models, evaluation, figures ----------
+train:            ## fit every model on 2019-2022, tuned on 2023 (never touches 2024)
 	$(PY) scripts/train_all.py
-eval:
-	$(PY) scripts/run_experiment.py
+
+eval:             ## storm bootstrap + robustness reruns on 2023 (`make eval ARGS=--quick` skips robustness)
+	$(PY) scripts/run_experiment.py $(ARGS)
+
+figures:          ## SHAP, predicted-vs-actual maps, interactive playback pages, storm MP4
+	$(PY) scripts/make_figures.py $(ARGS)
+
+all: train eval figures   ## the whole Phase 2 chain after `make data`
+
+# ---------- later phases (placeholders) ----------
 app:
 	uv run streamlit run app/streamlit_app.py

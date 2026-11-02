@@ -12,6 +12,17 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-02 — Phase 2 make targets (`scripts/`, Makefile)
+- Thin wrappers, as in the roadmap's repository layout; every step also runs alone.
+  - `make train` → `scripts/train_all.py`: baselines, then the LightGBM grid. Never touches 2024.
+  - `make eval` → `scripts/run_experiment.py`: storm bootstrap, then robustness reruns
+    (`ARGS=--quick` skips robustness). Phase 6 adds the crew-regret experiment here.
+  - `make figures` → `scripts/make_figures.py`: SHAP, predicted-vs-actual maps, playback pages
+    (Isaias + 3 largest 2023 storms), Isaias MP4 (`ARGS=--no-video` skips it).
+  - `make all` = train → eval → figures, after `make data`.
+- Timings (Linux workspace): train ~40 s, eval ~2 min (2 s with --quick), figures ~1.5 min.
+- `tests/test_scripts.py` checks step order and flags with each step's main() replaced.
+
 ## 2026-11-02 — Phase 2 robustness checks (`evaluation/robustness.py`)
 - Two variants (`config/evaluation.yaml`, `robustness:`), each rerunning baselines, the four tuned
   LightGBM models and the storm bootstrap, next to a rerun of the main setup:
