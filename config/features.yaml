@@ -9,6 +9,7 @@ drop:
   pre_weather_hours: bookkeeping (hours of weather fetched), not weather
   fc_weather_hours: bookkeeping (hours of weather fetched), not weather
   hist_days_available: "365 for every storm after early 2020; only says where in early 2019 a storm falls (a disguised date)"
+  hist_missing_frac_365d: "data-coverage artifact: ~0.6% in 2019-22 but ~13.6% for every 2023 storm (its year includes the Nov-Dec 2022 EAGLE-I gap); acted as a year marker (decisions.md, 2026-11-02)"
   cal_year: a time split would ask the trees to extrapolate to a year they never saw
   pre_pressure_last: absolute SURFACE pressure mostly encodes county elevation; the 24h change carries the weather signal
   fc_min_pressure: absolute SURFACE pressure mostly encodes county elevation; fc_pressure_drop carries the weather signal

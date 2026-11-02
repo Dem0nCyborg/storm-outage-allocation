@@ -12,6 +12,60 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-02 — FIX: `hist_missing_frac_365d` was a year marker; dropped (35 features)
+- Found with the SHAP plot: the feature was the #3 driver of `lgbm_full_raw` and pushed **every**
+  2023 row up (+0.58 pp on average, 100% of rows). Cause: its 365-day window for every 2023 storm
+  includes the EAGLE-I gap Nov 13 – Dec 31 2022, so 2023 values are ~13.6% against ~0.6% in
+  2019–22 and ~0.3% in 2024 (97% of 2023 rows and 40% of 2024 rows fall outside the training
+  1st–99th percentile range). The only similar training rows are the 37 rows of the storm issued
+  2018-12-31, which have no history at all, so the model extrapolated from one storm. No other
+  feature shows this shift (checked all 35).
+- Dropped, like `hist_days_available`: a coverage bookkeeping column, not information about the
+  storm. `full` = 35 features, `pre_storm` = 23.
+- Effect on 2023 (same pipeline, reproduced bit-for-bit on Linux and macOS):
+
+  | model | MAE | RMSE | MAE top decile | bias |
+  |---|---|---|---|---|
+  | full raw, before → after | 2.430 → **2.146** | 4.573 → 4.594 | 8.850 → 9.573 | +0.386 → −0.212 |
+  | full log, before → after | 1.876 → 1.861 | 5.175 → 5.091 | 11.977 → 11.831 | −1.589 → −1.572 |
+
+  The raw model's earlier top-decile edge (−14.5% vs. climatology) was partly this artifact:
+  a uniform push upward helps on the big outages the model under-predicts and hurts everywhere
+  else. Now (bootstrap, 95%): full raw vs. climatology mean MAE −12.6%, RMSE −10.2% (both
+  clear), top decile −7.5% (not clear); full log vs. climatology median MAE −4.7%, RMSE −4.7%
+  (clear), top decile −4.0% (not clear); full beats pre_storm on MAE and RMSE for both; pre_storm
+  is indistinguishable from climatology.
+- Lesson for later phases: run the out-of-training-range check on every feature for the test
+  year before the final run.
+
+## 2026-11-02 — Phase 2 visualization (`src/outage/viz/`)
+- **Color:** outage fraction uses one hue (blue, light → dark) in 8 fixed bins
+  (0, 0.5, 1, 2, 5, 10, 20, 40, 100%), identical in every map and frame so storms and frames can
+  be compared. Skewed bins because most storm-county peaks are < 1% and crews care about ≥ 5%.
+  Missing values (grid status blank / feed down) are a hatched neutral texture, never a blue
+  shade, so "no data" can't read as "no outage".
+- **Playback** (`viz/animate.py`): window = issue time to last event + 120 h (targets.yaml),
+  1-hour frames by default; bottom panel shows total customers out with the NOAA event period
+  shaded. MP4 needs ffmpeg; without it a GIF is written (~9 MB for Isaias, so GIFs are
+  git-ignored). Isaias check: Ocean NJ at 2020-08-04 19:00 = 216,332, the Phase 0 gate value.
+- **Interactive playback** (`viz/playback.py` + `playback.html`): one self-contained HTML page
+  per storm (~0.4 MB, no network needed), same data and bins as the MP4. Time slider, play /
+  pause, scroll wheel steps time (1 h per notch, Shift = 15 min; a mouse notch is exactly one
+  step, trackpad deltas accumulate), Ctrl/⌘ + scroll or pinch zooms, drag pans, county hover
+  tooltip, click/drag on the total-customers chart to seek, table of the most affected counties
+  at the current moment. Plain SVG + JavaScript rather than plotly: plotly's slider can't take
+  the scroll wheel for time (it zooms the map) and inlining plotly.js would make each page ~4 MB.
+  Outlines simplified to ~250 m. Checked in headless Chromium: no script errors, every control.
+- The MP4 (`viz/animate.py`) stays for slides and the README.
+- **Maps** (`viz/maps.py`): actual vs. predicted peak per storm, same bins; default the 12
+  largest 2023 storms. Text under the panels: sum of county peaks (an upper bound on customers
+  out at one time, since peaks need not coincide) and storm MAE next to the matching baseline.
+- **Importance** (`viz/importance.py`): LightGBM's built-in TreeSHAP (`pred_contrib=True`), no
+  new dependency; a test checks SHAP rows sum to the prediction. Top drivers of `lgbm_full_raw`
+  after the fix: `fc_pressure_drop`, `fc_max_gust`, `county_log_customers`, `fc_min_temp`.
+- County rings are re-oriented before drawing: matplotlib fills by the nonzero winding rule, so a
+  hole wound the same way as its exterior would be filled (2 study counties have holes).
+
 ## 2026-11-02 — Significance and the NOAA-column ablation (`evaluation/bootstrap.py`)
 - **Storm bootstrap** (`config/evaluation.yaml`): 2,000 resamples of the 230 validation storms
   with replacement, keeping all counties of a drawn storm (counties in one storm share weather and

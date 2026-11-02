@@ -17,7 +17,7 @@ PRE_STORM = [
     "county_lat", "county_lon", "county_land_km2", "county_customers_per_km2",
     "county_log_customers",
     "hist_mean_frac_365d", "hist_p99_frac_365d", "hist_daily_max_std_365d", "hist_now_frac",
-    "hist_max_frac_24h", "hist_missing_frac_365d",
+    "hist_max_frac_24h",
     "hist_n_storms_3y", "hist_storm_peak_mean_3y", "hist_storm_peak_max_3y",
     "pre_pressure_change_24h", "pre_max_gust_24h", "pre_precip_72h", "pre_snow_72h",
     "pre_temp_last", "pre_soil_moisture_last",
@@ -33,6 +33,7 @@ DROPPED = [
     "hist_days_available", "pre_pressure_last", "pre_weather_hours",
     "fc_min_pressure", "fc_weather_hours", "cal_year",
     "fc_duration_h", "fc_storm_type",  # NOAA-derived, dropped 2026-11-02
+    "hist_missing_frac_365d",  # coverage artifact, a year marker in 2023, dropped 2026-11-02
 ]  # fmt: skip
 
 
@@ -70,7 +71,7 @@ def test_feature_sets_are_exactly_the_pinned_lists():
     assert sorted(full.columns) == sorted(FULL)
     assert sorted(pre.columns) == sorted(PRE_STORM)
     assert sorted(full.dropped) == sorted(DROPPED)
-    assert len(full) == 36 and len(pre) == 24
+    assert len(full) == 35 and len(pre) == 23
     assert full.categorical == ()
 
 
