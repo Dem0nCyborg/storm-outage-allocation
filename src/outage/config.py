@@ -213,6 +213,7 @@ class EvaluationCfg(_Strict):
     bootstrap: BootstrapCfg
     comparisons: list[tuple[str, str]]
     robustness: list[RobustnessVariantCfg] = Field(default_factory=list)
+    crps_comparisons: list[tuple[str, str]] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _unique_variants(self) -> EvaluationCfg:
@@ -273,6 +274,33 @@ def load_features() -> FeaturesCfg:
 @lru_cache
 def load_baselines() -> BaselinesCfg:
     return BaselinesCfg(**_read("models/baselines.yaml"))
+
+
+# ---------------- models/lgbm_quantile.yaml ----------------
+class LgbmQuantileCfg(_Strict):
+    target: str
+    quantiles: list[float] = Field(min_length=2)
+    feature_sets: list[str] = Field(min_length=1)
+    transforms: list[Literal["raw", "log"]] = Field(min_length=1)
+    log_eps: float = Field(gt=0)
+    seeds: list[int] = Field(min_length=1)
+    max_rounds: int = Field(gt=0)
+    early_stopping_rounds: int = Field(gt=0)
+    fixed: dict[str, int | float]
+
+    @model_validator(mode="after")
+    def _levels_ok(self) -> LgbmQuantileCfg:
+        q = self.quantiles
+        if any(b <= a for a, b in zip(q, q[1:], strict=False)) or q[0] <= 0 or q[-1] >= 1:
+            raise ValueError(f"quantiles must be strictly increasing inside (0, 1): {q}")
+        if len(set(self.seeds)) != len(self.seeds):
+            raise ValueError(f"duplicate seeds: {self.seeds}")
+        return self
+
+
+@lru_cache
+def load_lgbm_quantile() -> LgbmQuantileCfg:
+    return LgbmQuantileCfg(**_read("models/lgbm_quantile.yaml"))
 
 
 @lru_cache

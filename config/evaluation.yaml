@@ -24,3 +24,14 @@ robustness:
     target: peak_sustained_1h_frac  # so one-slot feed glitches can't set the peak
   - name: no_spiky                # drop rows whose peak is a short spike (sustained < 25% of
     drop_rows_where: peak_spiky   # the peak; ~9% of rows), from train and validation alike
+
+# CRPS comparisons (Phase 3), model MINUS reference on mean CRPS: negative = the first is better.
+# A point forecast's CRPS is its absolute error, so point models enter with their MAE.
+crps_comparisons:
+  - [lgbmq_full_log, lgbm_full_log]          # roadmap exit: distribution beats the (best-MAE)
+  - [lgbmq_full_raw, lgbm_full_raw]          #   point model of the same feature set
+  - [lgbmq_full_log, climatology_dist]       # beats each county's own storm history?
+  - [lgbmq_full_raw, climatology_dist]
+  - [lgbmq_full_log, lgbmq_pre_storm_log]    # what the weather forecast is worth, as a distribution
+  - [lgbmq_full_raw, lgbmq_pre_storm_raw]
+  - [climatology_dist, climatology_median]   # is a distribution better than a number, even for history?

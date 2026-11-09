@@ -1,0 +1,23 @@
+# Quantile LightGBM (Phase 3): one model per quantile level, per feature set and target version.
+# Log any change in docs/decisions.md.
+#
+# Tree size (num_leaves, min_child_samples) is NOT re-tuned per quantile: it is taken from the
+# Phase 2 point model of the same feature set and transform (results/metrics/lgbm_point_val.parquet).
+# Each quantile model early-stops on 2023 with its own loss (pinball at its level).
+
+target: peak_frac
+quantiles: [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99]   # roadmap 3.1
+feature_sets: [full, pre_storm]
+transforms: [raw, log]            # quantiles are invariant to a monotone transform in theory,
+log_eps: 1.0e-4                   # but trees fit the log scale differently: compare both
+seeds: [535]                      # step 3 (deep ensemble) extends this to 5 seeds
+
+max_rounds: 5000
+early_stopping_rounds: 200
+
+fixed:                            # same as the point model
+  learning_rate: 0.03
+  subsample: 0.8
+  subsample_freq: 1
+  colsample_bytree: 0.8
+  reg_lambda: 1.0

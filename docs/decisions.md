@@ -12,6 +12,46 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-09 — Phase 3 step 1: CRPS, calibration, quantile LightGBM (`evaluation/crps.py`, `models/quantile.py`)
+- **CRPS** = 2 × ∫ pinball_τ(y, Q(τ)) dτ, in the target's units (percentage points of county
+  customers). A point forecast's CRPS is exactly its absolute error (`tests/test_crps.py`), so the
+  Phase 2 point models enter comparisons with CRPS = MAE. The quantile function is piecewise
+  linear between the forecast levels and flat beyond them (no invented tail mass), integrated on
+  400 points. Checked against the normal distribution's closed form.
+- **Calibration:** one-sided coverage at every level (share of y ≤ Q_τ, ideal τ) and central
+  50/80/90% intervals. **Deviation:** 95/99% central intervals would need the 2.5%/0.5% quantiles,
+  which the roadmap's level list lacks; the one-sided 95/99% coverage (the side crews care about)
+  is reported instead.
+- **Quantile LightGBM:** levels 5, 10, 25, 50, 75, 90, 95, 99%; full / pre_storm × raw / log.
+  Tree size frozen from the Phase 2 point model of the same set and version (not re-tuned 8×);
+  each level early-stops on 2023 with its own pinball loss. Crossing fixed by sorting each row
+  (raw: 10% of rows crossed, log: 3%).
+- **New baseline `climatology_dist`:** each county's training storm peaks as an empirical
+  distribution (state pool below 5 storms). The roadmap only asks to beat the point model; a
+  distribution that can't beat a county's own history isn't worth much.
+- **Loss bootstrap:** `bootstrap_losses` = the same paired storm bootstrap on per-row losses
+  (mean CRPS, and mean CRPS on the true top decile). The point-metric bootstrap was refactored to
+  share the summary code; it reproduces the committed Phase 2 results exactly.
+- **2023 validation results** (CRPS, pp; storm bootstrap 95%):
+
+  | model | CRPS | CRPS top decile | 80% interval covers | below q99 |
+  |---|---|---|---|---|
+  | lgbmq full raw | **1.470** | **9.06** | 74.2% | 98.6% |
+  | lgbmq full log | 1.471 | 9.32 | 74.6% | 98.3% |
+  | lgbmq pre_storm log | 1.547 | 9.72 | 76.0% | 98.8% |
+  | climatology_dist | 1.573 | 9.69 | 80.2% | 97.8% |
+  | lgbm full log (point, CRPS = MAE) | 1.861 | | | |
+  | climatology median (point) | 1.952 | | | |
+
+  - **Roadmap exit criterion met on 2023:** lgbmq full log vs. the best point model (lgbm full
+    log): CRPS −21% (clear), top decile −21% (clear).
+  - vs. county history (`climatology_dist`): −6.5% (clear); top decile −4 to −6% (not clear).
+  - full vs. pre_storm: −5% (clear); the forecast still carries the gain.
+  - climatology as a distribution vs. as a number (median): −19% (clear). A range beats a
+    number even with no model at all.
+  - **Overconfident:** central intervals too narrow (80% → 74%, 90% → 85%; q95 → 92%), while
+    climatology_dist is calibrated (80.2%). Next: conformal correction (roadmap 3.4).
+
 ## 2026-11-02 — Phase 2 one-time test on 2024 (`evaluation/final_test.py`)
 - **Protocol (fixed before looking):** out-of-range check on every feature first (features only);
   then refit on 2019–2023 with the settings chosen on 2023 (num_leaves, min_child_samples and the
