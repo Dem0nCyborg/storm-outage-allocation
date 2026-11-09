@@ -12,6 +12,57 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-09 — Phase 3 step 3: deep ensemble (`models/quantile.py`, `combine_seeds`)
+- **What:** 5 seeds (535–539) of every quantile model. Each seed is a complete model: its own
+  bagging and feature-fraction draws (LightGBM `random_state`), its own early stopping on 2023.
+  The first seed alone stays `lgbmq_<set>_<kind>`, so every earlier result is unchanged.
+- **Two ways to combine the seeds, both kept and compared:**
+  - `_qavg` — average the seeds' quantiles level by level (Vincentization): one smoothed
+    distribution; it hides disagreement between seeds rather than adding it.
+  - `_mix` — the equal-weight mixture of the seeds' distributions: each seed's piecewise-linear
+    quantile function at 200 evenly spaced levels, pooled, read back at the 8 levels. This is the
+    version that adds seed disagreement as spread, as the roadmap intends.
+  - Both are then conformally corrected (`_qavg_cp`, `_mix_cp`) from their own out-of-fold
+    ensembles: every seed refitted leave-one-year-out and combined the same way.
+- **2023 validation results** (CRPS, pp; storm bootstrap 95%):
+
+  | model | CRPS | CRPS top decile | 80% covers | 90% covers | below q99 | 80% width | seed SD of median |
+  |---|---|---|---|---|---|---|---|
+  | full log, 1 seed, corrected | 1.458 | 8.82 | 80.2% | 91.3% | 99.4% | 4.27 | |
+  | **full log, 5-seed average, corrected** | **1.456** | **8.80** | 80.5% | 90.6% | 99.3% | 4.31 | 0.058 |
+  | full log, 5-seed mixture, corrected | 1.457 | 8.81 | 80.2% | 90.8% | 99.3% | 4.34 | 0.058 |
+  | full raw, 1 seed, corrected | 1.470 | 8.86 | 80.4% | 91.4% | 99.2% | 4.27 | |
+  | full raw, 5-seed average, corrected | 1.458 | 8.67 | 80.0% | 90.4% | 99.2% | 4.40 | 0.098 |
+  | full raw, 5-seed mixture, corrected | 1.459 | 8.73 | 79.9% | 90.5% | 99.2% | 4.34 | 0.098 |
+
+  - **Five seeds barely beat one.** Full log: CRPS −0.1% (not clear), top decile −0.3% (clear,
+    tiny). Full raw: CRPS −0.8%, top decile −2.2% (both clear): the raw model was the noisier
+    one, and with 5 seeds it catches up with full log.
+  - **Mixture vs. average: no difference in CRPS** (0.0% / +0.1%, not clear); on the top decile
+    the average is slightly better (by 0.2% log / 0.7% raw, clear).
+  - **Why so little:** the seeds hardly disagree. The SD of the median across seeds is 0.06 pp
+    (log) / 0.10 pp (raw), against an 80% interval ~3.7 pp wide, i.e. ~4–7% of the forecast's own
+    spread (normal-equivalent SD = width / 2.56) and well under 1% of its variance. With 80% row
+    and column subsampling as the only randomness, seeds are near-copies, so the mixture adds
+    almost no spread (80% width before correction 3.64 → 3.72 pp) and the conformal step does
+    the widening either way. **For the report:** seed ensembles are a weak estimate of epistemic
+    uncertainty for boosted trees at this sample size; the outcome noise dominates. A bootstrap
+    ensemble (each seed on a storm-resampled training set) would be the stronger test; not done.
+  - All corrected ensembles stay calibrated (every headline coverage consistent with nominal in
+    the storm bootstrap).
+- **Choice carried forward: `lgbmq_full_log_qavg_cp`** (5-seed average, conformally corrected).
+  Against the full raw ensemble it is a tie: CRPS +0.1% for raw (not clear), top decile −1.4%
+  for raw (not clear). Log is kept for the best CRPS (1.456), the lowest calibration error of
+  all full models (0.51 pp vs 0.70) and continuity with the Phase 2 best-MAE line. Against the
+  single seed, the ensemble is a robustness choice (no dependence on one seed's luck), not a
+  performance claim. Phase 4 (copula) reads its out-of-fold quantiles from
+  `models/lgbm_quantile/oof_train.parquet`.
+- **Cost:** the quantile step now refits 5 seeds × 8 levels × (1 + 4 folds) per model: 6 min
+  on 2 cores here (it was ~75 s with one seed).
+- **Files:** ensemble forecasts in `quantile_ensemble_predictions_val.parquet` (float32, 1.8 MB:
+  near the 2 MB commit limit, so nothing more should be added to it); new summary columns
+  `width_80` and `seed_spread` in `quantile_val.parquet`.
+
 ## 2026-11-09 — Phase 3 step 2: conformal recalibration (`evaluation/conformal.py`, `models/quantile.py`)
 - **Why:** the quantile models are overconfident (80% interval → 74%), and the storm bootstrap
   says it is real (80% coverage of lgbmq full log: 74.6% [71.9, 77.0]; the interval excludes 80).

@@ -10,7 +10,8 @@ quantiles: [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99]   # roadmap 3.1
 feature_sets: [full, pre_storm]
 transforms: [raw, log]            # quantiles are invariant to a monotone transform in theory,
 log_eps: 1.0e-4                   # but trees fit the log scale differently: compare both
-seeds: [535]                      # step 3 (deep ensemble) extends this to 5 seeds
+seeds: [535, 536, 537, 538, 539]  # the FIRST seed alone is the single model (lgbmq_<set>_<kind>);
+                                  # all of them form the deep ensemble (roadmap 3.2, below)
 
 max_rounds: 5000
 early_stopping_rounds: 200
@@ -30,3 +31,13 @@ fixed:                            # same as the point model
 # Corrected models are named <model>_cp.
 conformal:
   scales: [raw, log]
+
+# Deep ensemble (roadmap 3.2, docs/decisions.md 2026-11-09). Every seed is a full quantile model
+# (its own bagging / feature-fraction draws via random_state, its own early stopping on 2023).
+# Two ways to combine them, both kept so they can be compared:
+#   qavg    -> <model>_qavg: average the seeds' quantiles level by level
+#   mixture -> <model>_mix:  pool the seeds' distributions (adds the seeds' disagreement)
+# Each ensemble also gets the conformal correction (<model>_qavg_cp, <model>_mix_cp), fitted on
+# its own out-of-fold predictions built the same way.
+ensemble:
+  combine: [qavg, mixture]

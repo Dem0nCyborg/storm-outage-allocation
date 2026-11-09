@@ -16,6 +16,7 @@ from outage.models.lgbm_point import Transform
 def _cfg(**over):
     d = load_lgbm_quantile().model_dump()
     d.update(max_rounds=200, early_stopping_rounds=20, quantiles=[0.1, 0.5, 0.9])
+    d.update(seeds=[535], ensemble=None)  # one seed unless a test asks for the ensemble
     d["fixed"] = {**d["fixed"], "learning_rate": 0.1}
     d.update(over)
     return LgbmQuantileCfg(**d)
@@ -115,12 +116,85 @@ def test_end_to_end_on_a_gust_driven_panel(synthetic):
     assert len(models) == len(names) * len(cfg.seeds)
 
 
-def test_several_seeds_are_averaged(synthetic):
-    one = qm.run(synthetic, _cfg(seeds=[1]), verbose=False)[2]
-    two = qm.run(synthetic, _cfg(seeds=[1, 2]), verbose=False)
-    assert len(two[4]) == 2 * 4
+def test_ensemble_keeps_the_first_seed_and_adds_both_combinations(synthetic):
+    one = qm.run(synthetic, _cfg(seeds=[1], conformal=None))
+    ens_cfg = _cfg(seeds=[1, 2], conformal={"scales": ["log"]},
+                   ensemble={"combine": ["qavg", "mixture"]})  # fmt: skip
+    two = qm.run(synthetic, ens_cfg)
+    assert len(two.models) == 2 * 4
     c = qm.col("lgbmq_full_raw", 0.5)
-    assert not np.array_equal(one[c], two[2][c])  # the second seed changes the forecast
+    assert np.array_equal(one.predictions[c], two.predictions[c])  # single model = first seed
+    s = two.summary.set_index("model")
+    for base in ("lgbmq_full_raw", "lgbmq_pre_storm_log"):
+        for suffix in ("_qavg", "_mix", "_qavg_cp", "_mix_cp"):
+            assert base + suffix in s.index and base + suffix in two.losses
+        assert s.loc[base + "_qavg", "seed_spread"] > 0  # the second seed changes the forecast
+        assert np.isnan(s.loc[base, "seed_spread"])
+        # the ensembles are corrected from their own out-of-fold ensembles
+        assert qm.col(base + "_mix", 0.5) in two.oof.columns
+        assert (two.shifts["model"] == base + "_mix").any()
+    # ensemble columns go to their own (float32) file; the single-model file is unchanged
+    single, ens = qm.split_predictions(two.predictions)
+    assert not any(qm.is_ensemble(c) for c in single.columns)
+    assert set(one.predictions.columns) - {c for c in one.predictions if "_cp@" in c} <= set(
+        single.columns
+    )
+    assert all(qm.is_ensemble(c) for c in ens.columns if "@" in c)
+    assert {d.name for c, d in ens.dtypes.items() if "@" in c} == {"float32"}
+    assert qm.split_predictions(one.predictions)[1] is None
+
+
+# --------------------------------------------------------------------------- combining seeds
+def test_quantile_average_is_the_levelwise_mean():
+    a = np.array([[0.1, 0.2, 0.4]])
+    b = np.array([[0.3, 0.4, 0.6]])
+    assert qm.combine_seeds([a, b], [0.1, 0.5, 0.9], "qavg") == pytest.approx(
+        np.array([[0.2, 0.3, 0.5]])
+    )
+    with pytest.raises(ValueError, match="ensemble rule"):
+        qm.combine_seeds([a, b], [0.1, 0.5, 0.9], "median")
+
+
+def test_mixture_of_identical_seeds_is_that_seed():
+    taus = [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99]
+    Q = np.sort(np.random.default_rng(0).uniform(0, 0.5, (50, len(taus))), axis=1)
+    mix = qm.combine_seeds([Q, Q, Q], taus, "mixture", grid_size=2000)
+    assert mix == pytest.approx(Q, abs=2e-3)
+
+
+def test_mixture_of_two_point_masses_splits_the_probability():
+    taus = [0.1, 0.25, 0.5, 0.75, 0.9]
+    a, b = np.full((1, 5), 0.1), np.full((1, 5), 0.3)
+    mix = qm.combine_seeds([a, b], taus, "mixture")[0]
+    assert mix[:2] == pytest.approx([0.1, 0.1]) and mix[3:] == pytest.approx([0.3, 0.3])
+    # the level-wise average puts everything at 0.2 instead: it hides the disagreement
+    assert qm.combine_seeds([a, b], taus, "qavg")[0] == pytest.approx(np.full(5, 0.2))
+
+
+def test_mixture_widens_where_seeds_disagree_and_chunks_agree():
+    from scipy.stats import norm
+
+    taus = [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99]
+    shape = 0.02 * norm.ppf(taus)
+    Qs = [0.3 + d + np.tile(shape, (30, 1)) for d in (-0.03, 0.0, 0.03)]  # seeds shifted
+    qavg = qm.combine_seeds(Qs, taus, "qavg")
+    mix = qm.combine_seeds(Qs, taus, "mixture")
+    w = lambda Q: Q[:, 5] - Q[:, 1]  # noqa: E731  (80% interval: q0.9 - q0.1)
+    assert (w(mix) > 1.3 * w(qavg)).all()
+    assert w(qavg) == pytest.approx(w(Qs[0]))  # averaging shifted copies keeps the shape
+    assert qm.combine_seeds(Qs, taus, "mixture", chunk=7) == pytest.approx(mix)
+
+
+def test_ensemble_config_is_validated():
+    d = load_lgbm_quantile().model_dump()
+    for bad in (
+        {"seeds": [1], "ensemble": {"combine": ["qavg"]}},
+        {"ensemble": {"combine": []}},
+        {"ensemble": {"combine": ["qavg", "qavg"]}},
+        {"ensemble": {"combine": ["median"]}},
+    ):
+        with pytest.raises(ValidationError):
+            LgbmQuantileCfg(**(d | bad))
 
 
 def test_conformal_step_adds_corrected_models(synthetic):

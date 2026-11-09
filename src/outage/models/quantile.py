@@ -3,8 +3,13 @@ Settings: ``config/models/lgbm_quantile.yaml``.
 
 For every feature set (full / pre_storm) and target version (raw / log): one LightGBM per
 quantile level with the pinball loss, tree size frozen from the Phase 2 point model of the same
-set and version, early stopping on 2023 with each model's own loss. Several seeds (the deep
-ensemble, step 3) are combined by averaging their quantiles.
+set and version, early stopping on 2023 with each model's own loss. The first configured seed
+alone is ``lgbmq_<set>_<kind>``.
+
+**Deep ensemble** (``ensemble`` in the config): every seed is fitted the same way, and the seeds
+are combined two ways (``combine_seeds``): ``_qavg`` averages their quantiles level by level,
+``_mix`` pools their distributions (an equal-weight mixture), which is wider where the seeds
+disagree. Both are scored, and both get the conformal correction below.
 
 **Quantile crossing** (q=0.9 below q=0.75 for some row) is fixed by sorting each row's
 quantiles; the share of rows that needed it is reported.
@@ -16,10 +21,13 @@ models enter the comparison with CRPS = |error|.
 **Conformal recalibration** (``conformal`` in the config; ``evaluation/conformal.py``): each
 model is refitted leave-one-training-year-out with the same tree size and, per level, the number
 of rounds its early-stopped model used; the out-of-fold quantiles on 2019-2022 give one shift per
-level, applied to the 2023 forecast as ``<model>_cp``. 2023 never enters the shift.
+level, applied to the 2023 forecast as ``<model>_cp``. 2023 never enters the shift. Ensembles
+are corrected from out-of-fold ensembles built the same way (every seed refitted per fold).
 
 Run ``python -m outage.models.quantile``. Writes to results/metrics/:
-quantile_val.parquet (scores), quantile_predictions_val.parquet (every quantile of every model),
+quantile_val.parquet (scores), quantile_predictions_val.parquet (every quantile of the single
+models, their corrections and climatology_dist), quantile_ensemble_predictions_val.parquet (the
+same for the ensembles; float32 to stay under the 2 MB commit limit),
 quantile_calibration_val.parquet (coverage per level), quantile_coverage_ci_val.parquet (storm
 bootstrap intervals for the headline coverages), crps_bootstrap_val.parquet,
 conformal_shifts_val.parquet and conformal_scale_choice_val.parquet; to models/lgbm_quantile/:
@@ -43,6 +51,8 @@ from outage.evaluation.crps import crps_quantiles, crps_sample_groups
 from outage.models.lgbm_point import Transform
 
 CP_SUFFIX = "_cp"
+ENSEMBLE_SUFFIX = {"qavg": "_qavg", "mixture": "_mix"}
+MIXTURE_GRID = 200  # points per seed used to represent each seed's distribution in the mixture
 
 
 class QuantileRun(NamedTuple):
@@ -104,25 +114,49 @@ def fit_quantiles(X_tr, z_tr, X_va, z_va, cfg: LgbmQuantileCfg, params: dict, se
     return models
 
 
-def oof_quantiles(X, z, folds, cfg: LgbmQuantileCfg, params: dict, rounds: dict, tf: Transform):
-    """Out-of-fold quantiles on the training block: for each fold, one model per level fitted on
-    the other folds with the number of rounds in ``rounds[seed][tau]`` (no early stopping, so no
-    held-out data is needed), seeds averaged as in the main fit. Returns (n, k), sorted rows."""
+def oof_quantiles(
+    X, z, folds, cfg: LgbmQuantileCfg, params: dict, rounds: dict, tf: Transform, seed: int
+) -> np.ndarray:
+    """Out-of-fold quantiles of ONE seed on the training block: for each fold, one model per level
+    fitted on the other folds with ``rounds[tau]`` rounds (the count that seed's early-stopped
+    model used, so no held-out data is needed). Returns (n, k), rows sorted."""
     folds = np.asarray(folds)
     out = np.empty((len(z), len(cfg.quantiles)))
     for f in np.unique(folds):
         te = folds == f
-        Qs = []
-        for seed in cfg.seeds:
-            cols = []
-            for tau in cfg.quantiles:
-                m = make_model(cfg, params, tau, seed)
-                m.set_params(n_estimators=max(1, int(rounds[seed][tau])))
-                m.fit(X[~te], z[~te])
-                cols.append(m.predict(X[te]))
-            Qs.append(tf.inverse(np.sort(np.column_stack(cols), axis=1)))
-        out[te] = np.sort(np.mean(Qs, axis=0), axis=1)
+        cols = []
+        for tau in cfg.quantiles:
+            m = make_model(cfg, params, tau, seed)
+            m.set_params(n_estimators=max(1, int(rounds[tau])))
+            m.fit(X[~te], z[~te])
+            cols.append(m.predict(X[te]))
+        out[te] = tf.inverse(np.sort(np.column_stack(cols), axis=1))
     return out
+
+
+def combine_seeds(Qs, taus, how: str, grid_size: int = MIXTURE_GRID, chunk: int = 4000):
+    """Combine per-seed quantile forecasts [(n, k), ...] into one (n, k) forecast.
+
+    * ``qavg``: the level-by-level mean of the seeds' quantiles (Vincentization).
+    * ``mixture``: the quantiles of the equal-weight mixture of the seeds' distributions. Each
+      seed's distribution is its piecewise-linear quantile function (as in the CRPS), evaluated
+      at ``grid_size`` evenly spaced probability levels: equally weighted points, so pooling all
+      seeds' points is that mixture, and its quantiles at ``taus`` are read off the pool.
+    """
+    from outage.evaluation.crps import quantile_function
+
+    Qs = [np.asarray(q, dtype=float) for q in Qs]
+    if how == "qavg":
+        return np.sort(np.mean(Qs, axis=0), axis=1)
+    if how != "mixture":
+        raise ValueError(f"unknown ensemble rule {how!r}")
+    grid = (np.arange(grid_size) + 0.5) / grid_size
+    n = len(Qs[0])
+    out = np.empty((n, len(taus)))
+    for i in range(0, n, chunk):
+        pool = np.hstack([quantile_function(Q[i : i + chunk], taus, grid) for Q in Qs])
+        out[i : i + chunk] = np.quantile(pool, taus, axis=1).T
+    return np.sort(out, axis=1)
 
 
 def predict_quantiles(models: dict, X, tf: Transform) -> tuple[np.ndarray, float]:
@@ -162,12 +196,17 @@ def climatology_dist(train, ev, target: str, taus, min_storms: int):
 
 
 # --------------------------------------------------------------------------- scoring
-def scores(name: str, y, Q, taus, crps, crossed=np.nan, rounds=np.nan) -> tuple[dict, pd.DataFrame]:
-    """Summary row and per-level coverage for one distributional forecast."""
+def scores(
+    name: str, y, Q, taus, crps, crossed=np.nan, rounds=np.nan, seed_spread=np.nan
+) -> tuple[dict, pd.DataFrame]:
+    """Summary row and per-level coverage for one distributional forecast. ``width_80`` is the
+    median width of the central 80% interval (sharpness); ``seed_spread`` (ensembles only) the
+    mean over rows of the standard deviation of the median across seeds."""
     y = np.asarray(y, dtype=float)
     top = y >= np.quantile(y, 0.9)
     qc = cal.quantile_coverage(y, Q, taus).assign(model=name)
-    ic = cal.interval_coverage(y, Q, taus).set_index("nominal")["coverage"]
+    icov = cal.interval_coverage(y, Q, taus).set_index("nominal")
+    ic = icov["coverage"]
     below = qc.set_index("tau")["share_below"]
     med = Q[:, list(taus).index(0.5)] if 0.5 in taus else np.full(len(y), np.nan)
     row = {
@@ -180,6 +219,8 @@ def scores(name: str, y, Q, taus, crps, crossed=np.nan, rounds=np.nan) -> tuple[
         **{f"cover_{int(round(100 * k))}": float(v) for k, v in ic.items()},
         "below_q95": float(below.get(0.95, np.nan)),
         "below_q99": float(below.get(0.99, np.nan)),
+        "width_80": float(icov["median_width"].get(0.8, np.nan)),
+        "seed_spread": seed_spread,
         "crossed_rows": crossed,
         "mean_rounds": rounds,
     }
@@ -204,19 +245,25 @@ def run(panel: pd.DataFrame, cfg: LgbmQuantileCfg | None = None, verbose: bool =
     preds = val[["storm_id", "fips", "issue_time", cfg.target]].reset_index(drop=True)
     oof = train[["storm_id", "fips", "issue_time", cfg.target]].reset_index(drop=True)
     oof["fold"] = folds
+    pcols, ocols = {}, {}  # quantile columns, joined at the end (one concat, not 300 inserts)
     rows, calib, losses, models = [], [], {}, {}
     shift_rows, choice = [], []
 
-    def add(name, Q, crossed=np.nan, rounds=np.nan):
+    def add(name, Q, **extra):
         crps = crps_quantiles(y_va, Q, taus)
-        row, qc = scores(name, y_va, Q, taus, crps, crossed, rounds)
+        row, qc = scores(name, y_va, Q, taus, crps, **extra)
         rows.append(row)
         calib.append(qc)
         losses[name] = crps
         for j, tau in enumerate(taus):
-            preds[col(name, tau)] = Q[:, j]
+            pcols[col(name, tau)] = Q[:, j]
         return row
 
+    def describe(name, row):
+        return f"{name:<24} CRPS {100 * row['crps']:.3f} pp, 80% covers {row['cover_80']:.1%}"
+
+    j50 = taus.index(0.5) if 0.5 in taus else None
+    rules = list(cfg.ensemble.combine) if cfg.ensemble is not None else []
     for fs_name in cfg.feature_sets:
         fs = feature_set(panel.columns, fs_name)
         X_tr, X_va = make_X(train, fs), make_X(val, fs)
@@ -225,43 +272,74 @@ def run(panel: pd.DataFrame, cfg: LgbmQuantileCfg | None = None, verbose: bool =
             tf = Transform(kind, cfg.log_eps)
             params = {k: int(settings.loc[(fs_name, kind), k]) for k in grid_keys}
             t0 = time.perf_counter()
-            Qs, crossed, rounds, best = [], [], [], {}
-            for seed in cfg.seeds:
+            seeds = cfg.seeds if rules else cfg.seeds[:1]
+            Qs, crossed, best = [], [], {}
+            for seed in seeds:
                 ms = fit_quantiles(
                     X_tr, tf.forward(y_tr), X_va, tf.forward(y_va), cfg, params, seed
                 )
                 Q, c = predict_quantiles(ms, X_va, tf)
                 Qs.append(Q)
                 crossed.append(c)
-                rounds += [m.best_iteration_ for m in ms.values()]
                 best[seed] = {tau: m.best_iteration_ for tau, m in ms.items()}
                 models[(fs_name, kind, seed)] = ms
-            Q = np.sort(np.mean(Qs, axis=0), axis=1)
-            row = add(name, Q, float(np.mean(crossed)), float(np.mean(rounds)))
-            msg = f"{name:<26} {params}  CRPS {100 * row['crps']:.3f} pp  " + (
-                f"80% interval covers {row.get('cover_80', np.nan):.1%}"
+
+            # the forecasts to score: the first seed alone, then each ensemble rule
+            spread = (
+                float(np.std([Q[:, j50] for Q in Qs], axis=0).mean()) if j50 is not None else np.nan
             )
-            if cfg.conformal is not None:
-                Qo = oof_quantiles(X_tr, tf.forward(y_tr), folds, cfg, params, best, tf)
-                for j, tau in enumerate(taus):
-                    oof[col(name, tau)] = Qo[:, j]
-                scale, table = cp.choose_scale(
-                    y_tr, Qo, taus, folds, cfg.conformal.scales, cfg.log_eps
+            variants = {
+                name: (
+                    Qs[0],
+                    {
+                        "crossed": crossed[0],
+                        "rounds": float(np.mean(list(best[seeds[0]].values()))),
+                    },
                 )
-                choice.append(table.assign(model=name))
-                for sc in cfg.conformal.scales:
-                    c = cp.shifts(y_tr, Qo, taus, sc, cfg.log_eps)
-                    shift_rows += [
-                        {"model": name, "scale": sc, "tau": t, "shift": float(v),
-                         "chosen": sc == scale}
-                        for t, v in zip(taus, c, strict=True)
-                    ]  # fmt: skip
-                    if sc == scale:
-                        r = add(name + CP_SUFFIX, cp.apply_shifts(Q, c, sc, cfg.log_eps))
-                msg += f"  | {name + CP_SUFFIX} ({scale} scale) CRPS {100 * r['crps']:.3f} pp"
-                msg += f", 80% covers {r.get('cover_80', np.nan):.1%}"
+            }
+            for rule in rules:
+                variants[name + ENSEMBLE_SUFFIX[rule]] = (
+                    combine_seeds(Qs, taus, rule),
+                    {"crossed": float(np.mean(crossed)), "seed_spread": spread,
+                     "rounds": float(np.mean([r for b in best.values() for r in b.values()]))},
+                )  # fmt: skip
+
+            oofs = {}
+            if cfg.conformal is not None:
+                Qo_s = [
+                    oof_quantiles(X_tr, tf.forward(y_tr), folds, cfg, params, best[sd], tf, sd)
+                    for sd in seeds
+                ]
+                oofs[name] = Qo_s[0]
+                for rule in rules:
+                    oofs[name + ENSEMBLE_SUFFIX[rule]] = combine_seeds(Qo_s, taus, rule)
+
+            msgs = []
+            for vname, (Q, extra) in variants.items():
+                msg = describe(vname, add(vname, Q, **extra))
+                if vname in oofs:
+                    Qo = oofs[vname]
+                    for j, tau in enumerate(taus):
+                        ocols[col(vname, tau)] = Qo[:, j]
+                    scale, table = cp.choose_scale(
+                        y_tr, Qo, taus, folds, cfg.conformal.scales, cfg.log_eps
+                    )
+                    choice.append(table.assign(model=vname))
+                    for sc in cfg.conformal.scales:
+                        c = cp.shifts(y_tr, Qo, taus, sc, cfg.log_eps)
+                        shift_rows += [
+                            {"model": vname, "scale": sc, "tau": t, "shift": float(v),
+                             "chosen": sc == scale}
+                            for t, v in zip(taus, c, strict=True)
+                        ]  # fmt: skip
+                        if sc == scale:
+                            r = add(vname + CP_SUFFIX, cp.apply_shifts(Q, c, sc, cfg.log_eps))
+                    msg += f"  | corrected ({scale} scale): {describe('', r).strip()}"
+                msgs.append(msg)
             if verbose:
-                print(f"{msg}  ({time.perf_counter() - t0:.0f}s)", flush=True)
+                print(f"{name}  {params}  ({time.perf_counter() - t0:.0f}s)", flush=True)
+                for msg in msgs:
+                    print("  " + msg, flush=True)
 
     base = load_baselines()
     crps_c, Q_c = climatology_dist(train, val, cfg.target, taus, base.climatology.min_storms)
@@ -270,7 +348,9 @@ def run(panel: pd.DataFrame, cfg: LgbmQuantileCfg | None = None, verbose: bool =
     calib.append(qc)
     losses["climatology_dist"] = crps_c
     for j, tau in enumerate(taus):
-        preds[col("climatology_dist", tau)] = Q_c[:, j]
+        pcols[col("climatology_dist", tau)] = Q_c[:, j]
+    preds = pd.concat([preds, pd.DataFrame(pcols)], axis=1)
+    oof = pd.concat([oof, pd.DataFrame(ocols)], axis=1)
 
     # point models: CRPS = |error|
     point = pd.read_parquet(paths.METRICS_DIR / "predictions_val.parquet")
@@ -292,6 +372,21 @@ def run(panel: pd.DataFrame, cfg: LgbmQuantileCfg | None = None, verbose: bool =
         ),
         oof=oof,
     )
+
+
+def is_ensemble(name: str) -> bool:
+    base = name.split("@")[0].removesuffix(CP_SUFFIX)
+    return base.endswith(tuple(ENSEMBLE_SUFFIX.values()))
+
+
+def split_predictions(preds: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+    """(single models + climatology, ensembles as float32 or None): two files, each < 2 MB."""
+    keys = [c for c in preds.columns if "@" not in c]
+    ens_cols = [c for c in preds.columns if "@" in c and is_ensemble(c)]
+    single = preds[[c for c in preds.columns if c not in ens_cols]]
+    if not ens_cols:
+        return single, None
+    return single, pd.concat([preds[keys], preds[ens_cols].astype("float32")], axis=1)
 
 
 def main() -> None:
@@ -331,7 +426,12 @@ def main() -> None:
     m = paths.METRICS_DIR
     summary.assign(config_hash=h).to_parquet(m / "quantile_val.parquet", index=False)
     calib.assign(config_hash=h).to_parquet(m / "quantile_calibration_val.parquet", index=False)
-    preds.assign(config_hash=h).to_parquet(m / "quantile_predictions_val.parquet", index=False)
+    single, ens = split_predictions(preds)
+    single.assign(config_hash=h).to_parquet(m / "quantile_predictions_val.parquet", index=False)
+    if ens is not None:
+        ens.assign(config_hash=h).to_parquet(
+            m / "quantile_ensemble_predictions_val.parquet", index=False
+        )
     diffs.assign(config_hash=h).to_parquet(m / "crps_bootstrap_val.parquet", index=False)
     ci.assign(config_hash=h).to_parquet(m / "quantile_coverage_ci_val.parquet", index=False)
     out = paths.MODELS_DIR / "lgbm_quantile"
@@ -355,7 +455,7 @@ def main() -> None:
          if not k.startswith(("lgbmq_", "climatology_dist"))]
     )  # fmt: skip
     show = pd.concat([summary, point], ignore_index=True)
-    for c in ("crps", "crps_top_decile", "mae_median"):
+    for c in ("crps", "crps_top_decile", "mae_median", "width_80", "seed_spread"):
         show[c] = (100 * show[c]).round(3)
     for c in [c for c in show.columns if c.startswith(("cover_", "below_", "crossed"))]:
         show[c] = (100 * show[c]).round(1)
@@ -363,9 +463,11 @@ def main() -> None:
     print("\n2023 validation. CRPS in percentage points of customers (point models: CRPS = MAE).")
     print("cover_xx = % of rows inside the central xx% interval; below_q95/q99 = % at or below")
     print("that quantile (ideal 95 / 99); calibration_error = mean |share below - level|, in pp.")
+    print("width_80 = median width of the 80% interval (pp); seed_spread = mean SD of the median")
+    print("across the ensemble's seeds (pp). _qavg / _mix = 5-seed ensembles; _cp = conformal.")
     cols = [
         "model", "crps", "crps_top_decile", "mae_median", "calibration_error", "cover_50",
-        "cover_80", "cover_90", "below_q95", "below_q99", "crossed_rows", "mean_rounds",
+        "cover_80", "cover_90", "below_q95", "below_q99", "width_80", "seed_spread",
     ]  # fmt: skip
     print(show[[c for c in cols if c in show.columns]].to_string(index=False))
     d = diffs.copy()
@@ -378,8 +480,9 @@ def main() -> None:
             index=False
         )
     )
-    c = ci[ci["model"].isin([n for n in summary["model"] if n.startswith("lgbmq_full")]
-                            + ["climatology_dist"])].copy()  # fmt: skip
+    shown = [n for n in summary["model"] if n.startswith("lgbmq_full")
+             and (n.endswith(CP_SUFFIX) or not is_ensemble(n))] + ["climatology_dist"]  # fmt: skip
+    c = ci[ci["model"].isin(shown)].copy()
     for k in ("value", "lo", "hi"):
         c[k] = (100 * c[k]).round(1)
     print("\nCoverage with storm-bootstrap 95% intervals (%, nominal in the metric name):")

@@ -287,6 +287,18 @@ class ConformalCfg(_Strict):
         return self
 
 
+class EnsembleCfg(_Strict):
+    # qavg: average the seeds' quantiles level by level (one smoothed distribution);
+    # mixture: pool the seeds' distributions (wider where the seeds disagree)
+    combine: list[Literal["qavg", "mixture"]] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _unique(self) -> EnsembleCfg:
+        if len(set(self.combine)) != len(self.combine):
+            raise ValueError(f"duplicate ensemble rules: {self.combine}")
+        return self
+
+
 class LgbmQuantileCfg(_Strict):
     target: str
     quantiles: list[float] = Field(min_length=2)
@@ -298,6 +310,7 @@ class LgbmQuantileCfg(_Strict):
     early_stopping_rounds: int = Field(gt=0)
     fixed: dict[str, int | float]
     conformal: ConformalCfg | None = None  # None: no recalibration step
+    ensemble: EnsembleCfg | None = None  # None: only the first seed's model
 
     @model_validator(mode="after")
     def _levels_ok(self) -> LgbmQuantileCfg:
@@ -306,6 +319,8 @@ class LgbmQuantileCfg(_Strict):
             raise ValueError(f"quantiles must be strictly increasing inside (0, 1): {q}")
         if len(set(self.seeds)) != len(self.seeds):
             raise ValueError(f"duplicate seeds: {self.seeds}")
+        if self.ensemble is not None and len(self.seeds) < 2:
+            raise ValueError("an ensemble needs at least two seeds")
         return self
 
 

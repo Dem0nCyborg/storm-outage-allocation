@@ -118,11 +118,11 @@ def test_out_of_fold_predictions_never_see_their_own_year():
     z = np.array([level[y] for y in years])
     X = pd.DataFrame({"noise": np.random.default_rng(4).normal(size=len(z))})
     d = load_lgbm_quantile().model_dump()
-    d.update(quantiles=[0.1, 0.5, 0.9], seeds=[1])
+    d.update(quantiles=[0.1, 0.5, 0.9], seeds=[1], ensemble=None)
     cfg = LgbmQuantileCfg(**d)
-    rounds = {1: {t: 50 for t in cfg.quantiles}}
+    rounds = {t: 50 for t in cfg.quantiles}
     params = {"num_leaves": 4, "min_child_samples": 5}
-    Q = qm.oof_quantiles(X, z, years, cfg, params, rounds, Transform("raw"))
+    Q = qm.oof_quantiles(X, z, years, cfg, params, rounds, Transform("raw"), seed=1)
     held_2022 = Q[years == 2022]
     assert held_2022.max() < 0.5  # never saw 0.9: all mass on the 0.1-0.3 years
     assert (np.diff(Q, axis=1) >= 0).all()

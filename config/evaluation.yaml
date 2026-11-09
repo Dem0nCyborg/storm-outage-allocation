@@ -40,3 +40,10 @@ crps_comparisons:
   - [lgbmq_full_log_cp, lgbm_full_log]       # exit test, after the correction
   - [lgbmq_full_log_cp, climatology_dist]    # calibrated model vs. calibrated history
   - [lgbmq_full_raw_cp, climatology_dist]
+  - [lgbmq_full_log_qavg_cp, lgbmq_full_log_cp]       # do 5 seeds beat 1 (both corrected)?
+  - [lgbmq_full_log_mix_cp, lgbmq_full_log_cp]
+  - [lgbmq_full_log_mix_cp, lgbmq_full_log_qavg_cp]   # pooling vs. averaging the seeds
+  - [lgbmq_full_raw_qavg_cp, lgbmq_full_raw_cp]
+  - [lgbmq_full_raw_mix_cp, lgbmq_full_raw_cp]
+  - [lgbmq_full_raw_mix_cp, lgbmq_full_raw_qavg_cp]
+  - [lgbmq_full_raw_qavg_cp, lgbmq_full_log_qavg_cp]  # which ensemble to carry forward
