@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 from functools import lru_cache
+from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from outage.paths import CONFIG_DIR
 
@@ -105,6 +106,145 @@ class TargetsCfg(_Strict):
     forecast_lead_time_hours: int = Field(ge=0)
 
 
+# ---------------- splits.yaml ----------------
+class TimeSplitCfg(_Strict):
+    train_years: list[int] = Field(min_length=1)
+    val_years: list[int] = Field(min_length=1)
+    test_years: list[int] = Field(min_length=1)
+    purge_across_boundary: bool = True
+
+    @model_validator(mode="after")
+    def _ordered_and_disjoint(self) -> TimeSplitCfg:
+        blocks = [self.train_years, self.val_years, self.test_years]
+        flat = [y for b in blocks for y in b]
+        if len(flat) != len(set(flat)):
+            raise ValueError(f"split years overlap: {blocks}")
+        for earlier, later in zip(blocks, blocks[1:], strict=False):
+            if max(earlier) >= min(later):
+                raise ValueError(f"split blocks must be in time order, got {blocks}")
+        return self
+
+    @property
+    def model_years(self) -> list[int]:
+        """Years used to fit the final model (train + val)."""
+        return sorted(self.train_years + self.val_years)
+
+
+class GroupedCvCfg(_Strict):
+    n_splits: int = Field(ge=2)
+    exclude_test_years: bool = True
+
+
+class SplitsCfg(_Strict):
+    time_split: TimeSplitCfg
+    grouped_cv: GroupedCvCfg
+
+
+# ---------------- features.yaml ----------------
+class FeatureSetCfg(_Strict):
+    exclude_prefixes: list[str] = Field(default_factory=list)
+    exclude_columns: list[str] = Field(default_factory=list)
+
+
+class FeaturesCfg(_Strict):
+    prefixes: list[str] = Field(min_length=1)
+    drop: dict[str, str]  # column -> reason it is not a model input
+    categorical: list[str]
+    sets: dict[str, FeatureSetCfg] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> FeaturesCfg:
+        pref = tuple(self.prefixes)
+        for name, s in self.sets.items():
+            unknown = set(s.exclude_prefixes) - set(self.prefixes)
+            if unknown:
+                raise ValueError(f"feature set {name!r} excludes unknown prefixes {unknown}")
+        set_cols = [c for s in self.sets.values() for c in s.exclude_columns]
+        stray = [c for c in [*self.drop, *self.categorical, *set_cols] if not c.startswith(pref)]
+        if stray:
+            raise ValueError(
+                f"columns without a feature prefix can't be dropped/categorical: {stray}"
+            )
+        both = set(self.drop) & set(self.categorical)
+        if both:
+            raise ValueError(f"columns both dropped and categorical: {both}")
+        return self
+
+
+# ---------------- models/baselines.yaml ----------------
+Stat = Literal["mean", "median"]
+
+
+class ClimatologyCfg(_Strict):
+    stats: list[Stat] = Field(min_length=1)
+    min_storms: int = Field(ge=1)
+
+
+class PersistenceCfg(_Strict):
+    fallback_stat: Stat
+
+
+class BaselinesCfg(_Strict):
+    target: str
+    climatology: ClimatologyCfg
+    persistence: PersistenceCfg
+
+
+# ---------------- evaluation.yaml ----------------
+class BootstrapCfg(_Strict):
+    n_resamples: int = Field(ge=100)
+    seed: int
+    level: float = Field(gt=0, lt=1)
+
+
+class RobustnessVariantCfg(_Strict):
+    name: str
+    target: str | None = None  # None = keep the main target
+    drop_rows_where: str | None = None  # a boolean panel column; True rows are removed
+
+    @model_validator(mode="after")
+    def _changes_something(self) -> RobustnessVariantCfg:
+        if self.target is None and self.drop_rows_where is None:
+            raise ValueError(f"robustness variant {self.name!r} changes nothing")
+        return self
+
+
+class EvaluationCfg(_Strict):
+    bootstrap: BootstrapCfg
+    comparisons: list[tuple[str, str]]
+    robustness: list[RobustnessVariantCfg] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_variants(self) -> EvaluationCfg:
+        names = [v.name for v in self.robustness]
+        if len(names) != len(set(names)) or "main" in names:
+            raise ValueError(f"robustness variant names must be unique and not 'main': {names}")
+        return self
+
+
+# ---------------- models/lgbm_point.yaml ----------------
+class LgbmPointCfg(_Strict):
+    target: str
+    feature_sets: list[str] = Field(min_length=1)
+    transforms: list[Literal["raw", "log"]] = Field(min_length=1)
+    log_eps: float = Field(gt=0)
+    seed: int
+    max_rounds: int = Field(gt=0)
+    early_stopping_rounds: int = Field(gt=0)
+    fixed: dict[str, int | float]
+    grid: dict[str, list[int | float]] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _grid_ok(self) -> LgbmPointCfg:
+        both = set(self.fixed) & set(self.grid)
+        if both:
+            raise ValueError(f"parameters both fixed and in the grid: {both}")
+        empty = [k for k, v in self.grid.items() if not v]
+        if empty:
+            raise ValueError(f"empty grid values for: {empty}")
+        return self
+
+
 def _read(name: str) -> dict:
     with open(CONFIG_DIR / name) as f:
         return yaml.safe_load(f)
@@ -118,6 +258,31 @@ def load_base() -> BaseCfg:
 @lru_cache
 def load_targets() -> TargetsCfg:
     return TargetsCfg(**_read("targets.yaml"))
+
+
+@lru_cache
+def load_splits() -> SplitsCfg:
+    return SplitsCfg(**_read("splits.yaml"))
+
+
+@lru_cache
+def load_features() -> FeaturesCfg:
+    return FeaturesCfg(**_read("features.yaml"))
+
+
+@lru_cache
+def load_baselines() -> BaselinesCfg:
+    return BaselinesCfg(**_read("models/baselines.yaml"))
+
+
+@lru_cache
+def load_evaluation() -> EvaluationCfg:
+    return EvaluationCfg(**_read("evaluation.yaml"))
+
+
+@lru_cache
+def load_lgbm_point() -> LgbmPointCfg:
+    return LgbmPointCfg(**_read("models/lgbm_point.yaml"))
 
 
 def config_hash(*cfgs: BaseModel) -> str:

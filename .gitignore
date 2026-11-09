@@ -10,6 +10,8 @@
 # ...except small committed results
 !results/**/*.parquet
 !results/**/*.csv
+# animations: GIFs are several MB (over the 2 MB pre-commit limit); the MP4s are small
+results/figures/animations/*.gif
 
 # --- secrets ---
 .env

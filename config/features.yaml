@@ -1,0 +1,31 @@
+# Which panel columns the models see (Phase 2). Columns are selected BY PREFIX, never by hand,
+# so a feature added to the panel is picked up automatically. Log any change in docs/decisions.md.
+
+# Feature groups (see src/outage/features/build.py for what each one contains and when it is known)
+prefixes: [county_, hist_, pre_, fc_, cal_]
+
+# Columns that carry a feature prefix but must not be model inputs.
+drop:
+  pre_weather_hours: bookkeeping (hours of weather fetched), not weather
+  fc_weather_hours: bookkeeping (hours of weather fetched), not weather
+  hist_days_available: "365 for every storm after early 2020; only says where in early 2019 a storm falls (a disguised date)"
+  hist_missing_frac_365d: "data-coverage artifact: ~0.6% in 2019-22 but ~13.6% for every 2023 storm (its year includes the Nov-Dec 2022 EAGLE-I gap); acted as a year marker (decisions.md, 2026-11-02)"
+  cal_year: a time split would ask the trees to extrapolate to a year they never saw
+  pre_pressure_last: absolute SURFACE pressure mostly encodes county elevation; the 24h change carries the weather signal
+  fc_min_pressure: absolute SURFACE pressure mostly encodes county elevation; fc_pressure_drop carries the weather signal
+  fc_duration_h: "span of the storm's NOAA damage reports, not weather, so it partly counts damage; dropping it made no clear difference (decisions.md, 2026-11-02)"
+  fc_storm_type: "dominant NOAA report type, not weather; dropped together with fc_duration_h (decisions.md, 2026-11-02)"
+
+# Categorical columns, with a FIXED category list so the integer codes LightGBM sees are identical
+# in every split, every storm and the demo app. None at the moment: fc_storm_type, the only one,
+# is dropped. To bring it back, remove it from `drop` and list it here; its levels come from
+# targets.yaml storm_window.event_types.
+categorical: []
+
+# Named feature sets. Every model is run on each (Phase 1 handover, section 8).
+# A set can also drop single columns with `exclude_columns: [...]` (used for ablations).
+sets:
+  full:
+    exclude_prefixes: []
+  pre_storm:                 # what is known at issue time without a weather forecast
+    exclude_prefixes: [fc_]

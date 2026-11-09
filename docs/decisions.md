@@ -12,6 +12,291 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-02 — Phase 2 one-time test on 2024 (`evaluation/final_test.py`)
+- **Protocol (fixed before looking):** out-of-range check on every feature first (features only);
+  then refit on 2019–2023 with the settings chosen on 2023 (num_leaves, min_child_samples and the
+  early-stopped number of rounds, used unscaled; the config hash must match the tuning run);
+  baselines refit on 2019–2023; score 2024 once; same storm bootstrap; verdicts next to 2023.
+  The script refuses a second run without `--rerun`. Nothing was changed after seeing the scores.
+- **Out-of-range check passed:** no feature within 10 pp of the stop line; largest shift
+  `pre_snow_72h` (5.1% of 2024 rows outside the 2019–23 1st–99th range vs. 1.0% expected), a
+  snowier pre-storm season, not an artifact.
+- **2024 scores** (2,903 rows, 240 storms; percentage points of county customers):
+
+  | model | MAE | RMSE | MAE top decile | bias |
+  |---|---|---|---|---|
+  | climatology mean | 2.923 | 6.095 | 14.137 | −0.654 |
+  | climatology median | 2.604 | 6.582 | 16.313 | −2.223 |
+  | persistence | 3.965 | 8.291 | 15.206 | −0.201 |
+  | **lgbm full raw** | 2.676 | **5.653** | **12.652** | −0.583 |
+  | **lgbm full log** | **2.460** | 6.363 | 15.613 | −2.136 |
+  | lgbm pre_storm raw | 2.953 | 6.139 | 14.163 | −0.656 |
+  | lgbm pre_storm log | 2.591 | 6.588 | 16.361 | −2.278 |
+
+- **Verdicts (95% storm bootstrap), 2023 → 2024: 17 of 21 the same, 4 changed, 0 reversed.**
+  - full raw vs. climatology mean: MAE −12.6% → −8.5%, RMSE −10.2% → −7.3% (clear both years);
+    top decile −7.5% (not clear) → **−10.5% (clear)**.
+  - full log vs. climatology median: MAE −4.7% → −5.5%, RMSE −4.7% → −3.3% (clear); top decile
+    → −4.3% (clear on 2024).
+  - full raw vs. persistence: better on all three on 2024 (MAE −32.5%).
+  - full vs. pre_storm: better on all metrics on 2024 for both transforms.
+  - pre_storm vs. climatology: no clear difference on any metric (raw MAE +1.0%).
+- **Reading:** the 2023 gains shrink somewhat on 2024 (expected: 2023 was used for tuning), but
+  every clear 2023 result holds, and on 2024 the full models also win on the largest outages.
+  2024 is harder for every model (larger outages; all biases negative, i.e. under-prediction).
+  The headline for the report is the 2024 number.
+- Reproduce: `uv run python -m outage.evaluation.final_test` (after `make train` and `make eval`).
+
+## 2026-11-02 — Phase 2 make targets (`scripts/`, Makefile)
+- Thin wrappers, as in the roadmap's repository layout; every step also runs alone.
+  - `make train` → `scripts/train_all.py`: baselines, then the LightGBM grid. Never touches 2024.
+  - `make eval` → `scripts/run_experiment.py`: storm bootstrap, then robustness reruns
+    (`ARGS=--quick` skips robustness). Phase 6 adds the crew-regret experiment here.
+  - `make figures` → `scripts/make_figures.py`: SHAP, predicted-vs-actual maps, playback pages
+    (Isaias + 3 largest 2023 storms), Isaias MP4 (`ARGS=--no-video` skips it).
+  - `make all` = train → eval → figures, after `make data`.
+- Timings (Linux workspace): train ~40 s, eval ~2 min (2 s with --quick), figures ~1.5 min.
+- `tests/test_scripts.py` checks step order and flags with each step's main() replaced.
+
+## 2026-11-02 — Phase 2 robustness checks (`evaluation/robustness.py`)
+- Two variants (`config/evaluation.yaml`, `robustness:`), each rerunning baselines, the four tuned
+  LightGBM models and the storm bootstrap, next to a rerun of the main setup:
+  - **sustained_1h:** target `peak_sustained_1h_frac` (highest level held for a full hour), so
+    one-slot feed glitches can't set the peak. Baselines are refit on the same target.
+  - **no_spiky:** rows with `peak_spiky` removed from train and validation (1,212 of 12,707 train
+    rows, 231 of 2,519 validation rows; all 230 validation storms remain).
+- **Result: no conclusion reverses.** Of 21 comparison × metric verdicts, 17 are identical in all
+  three runs and 4 are borderline (a clear result in some runs, "no clear difference" in others,
+  always the same direction). Headline numbers, main / sustained_1h / no_spiky:
+  - full raw vs. climatology mean: MAE −12.6 / −14.5 / −13.2%, RMSE −10.2 / −10.4 / −11.0% (all
+    clear); top decile −7.5 / −8.4 / −8.3% (never clear).
+  - full log vs. climatology median: MAE −4.7 / −4.0 / −4.0%, RMSE −4.7 / −4.3 / −3.7% (all clear).
+  - full vs. pre_storm: better on MAE and RMSE in every run, for both transforms.
+  - pre_storm raw vs. climatology mean: −1.7 / −3.0 / −3.3% MAE (borderline): the pre-storm model
+    may be a few percent better than county averages, but it is at the edge of detectability.
+- Report line: the conclusions don't depend on the peak definition or on spiky feeds.
+- "Borderline" vs. "NO" is computed (`agreement()`): NO only when a clear result flips direction
+  or contradicts another variant's point estimate.
+
+## 2026-11-02 — FIX: `hist_missing_frac_365d` was a year marker; dropped (35 features)
+- Found with the SHAP plot: the feature was the #3 driver of `lgbm_full_raw` and pushed **every**
+  2023 row up (+0.58 pp on average, 100% of rows). Cause: its 365-day window for every 2023 storm
+  includes the EAGLE-I gap Nov 13 – Dec 31 2022, so 2023 values are ~13.6% against ~0.6% in
+  2019–22 and ~0.3% in 2024 (97% of 2023 rows and 40% of 2024 rows fall outside the training
+  1st–99th percentile range). The only similar training rows are the 37 rows of the storm issued
+  2018-12-31, which have no history at all, so the model extrapolated from one storm. No other
+  feature shows this shift (checked all 35).
+- Dropped, like `hist_days_available`: a coverage bookkeeping column, not information about the
+  storm. `full` = 35 features, `pre_storm` = 23.
+- Effect on 2023 (same pipeline, reproduced bit-for-bit on Linux and macOS):
+
+  | model | MAE | RMSE | MAE top decile | bias |
+  |---|---|---|---|---|
+  | full raw, before → after | 2.430 → **2.146** | 4.573 → 4.594 | 8.850 → 9.573 | +0.386 → −0.212 |
+  | full log, before → after | 1.876 → 1.861 | 5.175 → 5.091 | 11.977 → 11.831 | −1.589 → −1.572 |
+
+  The raw model's earlier top-decile edge (−14.5% vs. climatology) was partly this artifact:
+  a uniform push upward helps on the big outages the model under-predicts and hurts everywhere
+  else. Now (bootstrap, 95%): full raw vs. climatology mean MAE −12.6%, RMSE −10.2% (both
+  clear), top decile −7.5% (not clear); full log vs. climatology median MAE −4.7%, RMSE −4.7%
+  (clear), top decile −4.0% (not clear); full beats pre_storm on MAE and RMSE for both; pre_storm
+  is indistinguishable from climatology.
+- Lesson for later phases: run the out-of-training-range check on every feature for the test
+  year before the final run.
+
+## 2026-11-02 — Phase 2 visualization (`src/outage/viz/`)
+- **Color:** outage fraction uses one hue (blue, light → dark) in 8 fixed bins
+  (0, 0.5, 1, 2, 5, 10, 20, 40, 100%), identical in every map and frame so storms and frames can
+  be compared. Skewed bins because most storm-county peaks are < 1% and crews care about ≥ 5%.
+  Missing values (grid status blank / feed down) are a hatched neutral texture, never a blue
+  shade, so "no data" can't read as "no outage".
+- **Playback** (`viz/animate.py`): window = issue time to last event + 120 h (targets.yaml),
+  1-hour frames by default; bottom panel shows total customers out with the NOAA event period
+  shaded. MP4 needs ffmpeg; without it a GIF is written (~9 MB for Isaias, so GIFs are
+  git-ignored). Isaias check: Ocean NJ at 2020-08-04 19:00 = 216,332, the Phase 0 gate value.
+- **Interactive playback** (`viz/playback.py` + `playback.html`): one self-contained HTML page
+  per storm (~0.4 MB, no network needed), same data and bins as the MP4. Time slider, play /
+  pause, scroll wheel steps time (1 h per notch, Shift = 15 min; a mouse notch is exactly one
+  step, trackpad deltas accumulate), Ctrl/⌘ + scroll or pinch zooms, drag pans, county hover
+  tooltip, click/drag on the total-customers chart to seek, table of the most affected counties
+  at the current moment. Plain SVG + JavaScript rather than plotly: plotly's slider can't take
+  the scroll wheel for time (it zooms the map) and inlining plotly.js would make each page ~4 MB.
+  Outlines simplified to ~250 m. Checked in headless Chromium: no script errors, every control.
+- The MP4 (`viz/animate.py`) stays for slides and the README.
+- **Maps** (`viz/maps.py`): actual vs. predicted peak per storm, same bins; default the 12
+  largest 2023 storms. Text under the panels: sum of county peaks (an upper bound on customers
+  out at one time, since peaks need not coincide) and storm MAE next to the matching baseline.
+- **Importance** (`viz/importance.py`): LightGBM's built-in TreeSHAP (`pred_contrib=True`), no
+  new dependency; a test checks SHAP rows sum to the prediction. Top drivers of `lgbm_full_raw`
+  after the fix: `fc_pressure_drop`, `fc_max_gust`, `county_log_customers`, `fc_min_temp`.
+- County rings are re-oriented before drawing: matplotlib fills by the nonzero winding rule, so a
+  hole wound the same way as its exterior would be filled (2 study counties have holes).
+
+## 2026-11-02 — Significance and the NOAA-column ablation (`evaluation/bootstrap.py`)
+- **Storm bootstrap** (`config/evaluation.yaml`): 2,000 resamples of the 230 validation storms
+  with replacement, keeping all counties of a drawn storm (counties in one storm share weather and
+  utility response, so rows are not independent; a row bootstrap would give falsely narrow
+  intervals, which `tests/test_bootstrap.py` checks). Comparisons are **paired**: model minus
+  reference on the same resample. 95% percentile intervals; an interval that excludes 0 is called
+  a result, otherwise "no clear difference".
+- **Ablation set `full_no_noaa`**: `full` minus `fc_duration_h` and `fc_storm_type`, the two `fc_`
+  columns derived from NOAA reports rather than weather. Decision rule: if dropping them makes no
+  clear difference, drop them from `full` (cleaner perfect-forecast story); if it clearly hurts,
+  keep them but report the share of the gain they carry as partly post-hoc.
+- Every model's validation predictions are now saved (`results/metrics/predictions_val.parquet`),
+  also the input for the predicted-vs-actual maps.
+- **Results** (`results/metrics/bootstrap_diffs_val.parquet`; 230 storms; difference in
+  percentage points, 95% interval):
+  - full log vs. climatology median: better on all three metrics (MAE −0.10 [−0.19, −0.04],
+    RMSE −0.25 [−0.42, −0.03], top decile −0.57 [−1.19, −0.03]).
+  - full raw vs. climatology mean: better on RMSE (−0.50 [−0.91, −0.06]) and top decile
+    (−1.63 [−2.97, −0.53], −16%); MAE not distinguishable (−0.07 [−0.22, +0.08]).
+  - full raw vs. persistence: better on all three.
+  - pre_storm vs. climatology: no clear difference on any metric (raw is even worse on MAE).
+    Without the weather forecast, the features add nothing over county averages.
+  - full vs. pre_storm: better on all metrics for both transforms, so the forecast is what helps.
+  - **Ablation: dropping `fc_duration_h` + `fc_storm_type` makes no clear difference** for either
+    transform. Borderline for log (about 1.5–1.9% worse, worse in 96% of resamples, intervals
+    just touching 0); clearly nothing for raw. Without them, `fc_max_gust` takes over their gain.
+  - **Applied:** both columns moved to the `drop` list in `config/features.yaml` (no
+    categorical features remain); `full` is now 36 features and the ablation set is removed.
+    The fixed-level categorical code stays and is still tested, so `fc_storm_type` can return
+    with one config edit. The comparisons above used the 38-feature `full`; the new `full` is
+    the old `full_no_noaa` (same columns, same seed), so its scores are that model's:
+    raw MAE 2.430 / RMSE 4.573 / top decile 8.850, log 1.876 / 5.175 / 11.977.
+    Bootstrap rerun for the 36-feature `full` (difference, 95% interval, percentage points):
+    - raw vs. climatology mean: RMSE −0.54 [−1.00, −0.01] (−10.6%), top decile −1.50
+      [−3.05, −0.31] (−14.5%); MAE no clear difference.
+    - log vs. climatology median: MAE −0.08 [−0.14, −0.03], RMSE −0.17 [−0.31, −0.01];
+      top decile no clear difference (−0.35 [−0.84, +0.07]).
+    - raw vs. persistence: better on all three (RMSE −29.7%).
+    - full vs. pre_storm: better on all three metrics for both transforms.
+  - **Phase 2 verdict on 2023:** each full model beats the baseline targeting the same statistic
+    on two of three metrics and is never worse; the margin is modest and comes from the weather
+    forecast (pre_storm alone is no better than county averages). Still to confirm on 2024.
+
+## 2026-10-26 — Phase 2 LightGBM point model (`models/lgbm_point.py`, `config/models/lgbm_point.yaml`)
+- **File name (deviation):** roadmap says `models/baseline.py`; named `lgbm_point.py` instead, since
+  "baseline" already means the trivial climatology/persistence models in `models/naive.py`.
+- **Target transforms compared:** raw `peak_frac` (L2 → predicts the conditional mean) vs.
+  `log(peak_frac + 1e-4)` (L2 → roughly the conditional median). Not `log1p`: on a fraction whose
+  median is 0.005, `log1p(y) ≈ y`, so it changes nothing. ε = 1e-4 is ~1/50 of the median and keeps
+  the 1.6% exact zeros finite. Predictions are mapped back and clipped to [0, 1].
+- **Both feature sets** (`full`, `pre_storm`) × both transforms = 4 models, each tuned on its own.
+- **Tuning:** 3 × 3 grid over `num_leaves` {15, 31, 63} × `min_child_samples` {20, 50, 100};
+  fixed learning rate 0.03, row/column subsampling 0.8, L2 regularisation 1, up to 5,000 rounds
+  with early stopping after 200. Early stopping **and** the grid choice use the model's own
+  training loss on 2023; we do not tune to a metric the model was not trained for. All metrics
+  are still reported on the original scale.
+- **Caveat:** 2023 is used for early stopping and grid selection, so LightGBM's 2023 scores are
+  slightly optimistic next to the untuned baselines. The unbiased comparison is the one-time 2024
+  test run at the end of Phase 2.
+- `deterministic=True`, `force_row_wise=True`, seed 535 → reruns give identical models.
+- Results: `results/metrics/lgbm_point_val.parquet` (+ full grid and gain importance).
+  Validation 2023, n = 2,519; errors in percentage points of county customers. Each model is
+  compared with the baseline that targets the same statistic (raw/L2 -> mean, log -> median):
+
+  | model | MAE | RMSE | MAE top decile | bias | vs. its baseline (MAE / RMSE / top decile) |
+  |---|---|---|---|---|---|
+  | lgbm full raw | 2.388 | **4.611** | **8.714** | +0.385 | −3% / −10% / −16% vs. clim. mean |
+  | lgbm full log | **1.849** | 5.098 | 11.757 | −1.533 | −5% / −5% / −5% vs. clim. median |
+  | lgbm pre_storm raw | 2.559 | 4.928 | 9.691 | +0.352 | +4% / −4% / −6% vs. clim. mean |
+  | lgbm pre_storm log | 1.933 | 5.268 | 12.213 | −1.573 | −1% / −1% / −1% vs. clim. median |
+
+- **Reading:** LightGBM beats the matching baseline on every metric (full set), but by small
+  margins, on the block it was tuned on. The weather forecast is worth little on top of pre-storm
+  information (full vs. pre_storm RMSE −6%). Not yet tested for significance (bootstrap over storms).
+- **Importance (gain):** `fc_max_gust` is first in both full models (physically sensible).
+  `fc_duration_h` is second/third: it is the NOAA report span of the storm cluster, so it partly
+  counts damage reports (more downed lines -> more reports -> longer span). Needs an ablation.
+  Pre-storm models lead with season/hour (`cal_doy_sin`, `cal_hour`), i.e. storm type by season.
+
+## 2026-10-26 — Phase 2 metrics and trivial baselines
+- **Metrics** (`evaluation/metrics.py`), always on the original `peak_frac` scale whatever the model
+  trains on: MAE, RMSE, bias, and **MAE on the top decile**, defined as the rows whose *true*
+  `peak_frac` is at or above the evaluation block's 90th percentile. Chosen over "top 10% of
+  storms" because crews are sent to counties, and the big county outages are what matter; a model
+  that predicts "small" everywhere scores well on plain MAE (median `peak_frac` is 0.5%) and is
+  exposed only here. Alternative: rank storms by total customers out; kept as an option for later.
+- **Climatology** (`models/naive.py`): the county's mean, and separately median, `peak_frac` over
+  its training storms. Counties with < 5 training storms use their state's value. Both stats are
+  reported because the target is heavily skewed: the median is MAE-optimal, the mean RMSE-optimal.
+  Not `hist_mean_frac_365d`: that is an everyday outage rate, not a storm peak (a strawman).
+- **Persistence**: the county's most recent storm whose label window ended strictly before this
+  storm's issue time; falls back to mean climatology. It may use earlier storms from the same
+  evaluation year (their outcome is known by then), the same rule as `hist_storm_peak_*`.
+  `tests/test_baselines.py` checks that labels at or after issue time cannot change a prediction.
+- Scored on the 2023 validation block only; 2024 stays untouched until the final run.
+  Results: `results/metrics/baselines_val.parquet`. Validation 2023, n = 2,519 rows (252 in the top
+  decile); errors in percentage points of county customers:
+
+  | model | MAE | RMSE | MAE top decile | bias |
+  |---|---|---|---|---|
+  | climatology (mean) | 2.455 | **5.114** | **10.346** | +0.036 |
+  | climatology (median) | **1.952** | 5.344 | 12.322 | −1.536 |
+  | persistence | 2.817 | 6.502 | 10.695 | −0.128 |
+
+  Persistence never needed its fallback (every 2023 county-storm had an earlier storm).
+  **Bar for LightGBM:** MAE < 1.95, RMSE < 5.11, top-decile MAE < 10.35, all on the same block.
+
+## 2026-10-26 — FIX: history features leaked the future for storms issued before 2019
+- The panel builder indexes the outage series from 2019-01-01. The storm issued
+  2018-12-31 05:30 got slot index −74, and `vals[0:-74]` in `history_features` took almost the
+  whole 2019–2024 series instead of nothing. All `hist_*` features of its 37 rows (train block
+  only) were computed from the future.
+- Found because the train block showed 0.0% missing `hist_*` where ~0.3% was expected.
+- Fix: clamp the index at 0 in `features/build.py` (no history → NaN, `hist_missing_frac_365d` = 1).
+  Regression test in `tests/test_leakage.py`; the old leakage test only used positive indices.
+- Panel rebuilt with `make data`. No effect on val/test rows.
+
+## 2026-10-26 — Phase 2 feature sets (`config/features.yaml`, `src/outage/features/tabular.py`)
+- **Selected by prefix** (`county_`, `hist_`, `pre_`, `fc_`, `cal_`) minus a drop list with a
+  reason per column. Never listed by hand in model code. Keys, metadata and labels carry no
+  feature prefix, and a second guard (`NEVER_FEATURES`, checked against `panel.LABEL_COLS`)
+  raises if one is ever selected. `tests/test_features.py` pins the exact lists below, so changing
+  what a model sees has to be a visible edit.
+- **Two sets, every model runs on both:** `full` (38 features) and `pre_storm` (24: no `fc_*`).
+  The gap measures what the perfect-forecast weather is worth.
+- **Dropped (6):**
+  - `pre_weather_hours`, `fc_weather_hours` — bookkeeping (hours fetched), not weather.
+  - `hist_days_available` — 365 for every storm after early 2020; only says where in early 2019 a
+    storm falls, i.e. a disguised date.
+  - `cal_year` — a time split asks trees to extrapolate to an unseen year.
+  - `pre_pressure_last`, `fc_min_pressure` — absolute *surface* pressure mostly encodes county
+    elevation (a county ID in disguise); the 24h change and `fc_pressure_drop` keep the signal.
+    Alternative: keep them and let lat/lon absorb elevation; rejected as a likely spurious split.
+- **`fc_storm_type` is categorical with fixed levels** = sorted `targets.yaml` event types, so
+  LightGBM's integer codes are identical in every split, storm and the demo app. An unknown type
+  raises instead of becoming a new code.
+- Note: `fc_storm_type` and `fc_duration_h` come from NOAA event types and times, i.e. they are part
+  of the perfect-forecast assumption, and they leave with the `fc_` group in `pre_storm`.
+
+## 2026-10-26 — Phase 2 splits (`config/splits.yaml`, `src/outage/evaluation/splits.py`)
+- **Unit of splitting is the storm.** Counties in one storm share its weather and the utility's
+  response; a storm on both sides of a split leaks the answer. Every split is checked with
+  `assert_storm_disjoint`; `tests/test_splits.py` also rejects a row-level split.
+- **Primary: time split by storm issue year (UTC).** Train 2019–2022, validate 2023 (early stopping,
+  tuning), test 2024 (touched once). `final=True` retrains on 2019–2023 for the test run. Chosen
+  over random grouped CV because `hist_*` features and utility behaviour drift over time, and
+  because it matches how the model would be used (trained on the past, run on the next storm).
+- **Boundary purge.** A storm issued late in one block whose label window runs past Jan 1 of the
+  next block is dropped from the earlier block (e.g. issued Dec 30 2023, labels end Jan 3 2024),
+  so no training label is measured during the period being predicted. Train→train boundaries are
+  not purged. **Purged storms on the real panel: 0.** Train labels end 2022-10-18 (EAGLE-I stops
+  2022-11-12) and val labels end 2023-12-24, so nothing crosses a boundary today. The rule stays
+  as a guard for when years or states are added.
+- **Storms issued before the first study year join train.** A storm whose first event is on
+  Jan 1, 2019 is issued (24h earlier) on Dec 31, 2018. The first run silently left one such
+  storm (37 rows) in no block; it now goes to train, any storm in no block is reported, and a
+  test checks that blocks + purged + unassigned rows add up to the whole panel.
+- **Secondary: GroupKFold (5 folds) on `storm_id`**, over 2019–2023 only, minus storms whose
+  labels reach into 2024. Looser than the time split (it trains on later years), so it is a
+  stability check on the time-split result, not the headline number.
+- **Sizes (rows / storms):** train 12,707 / 1,039 · val 2,519 / 230 · test 2,903 / 240.
+  Final run: train 15,226 / 1,269 · test 2,903 / 240. Grouped CV: 5 folds of ~3,045 rows /
+  ~254 storms each. Test is 16% of rows.
+- Note: 2022 is short (EAGLE-I ends Nov 12, 2022), so the train block has no late-2022 storms.
+
 ## 2026-10-15 — Phase 1 data pipeline
 
 ### Lead time and weather (DEVIATION from roadmap)

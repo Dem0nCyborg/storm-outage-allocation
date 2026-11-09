@@ -1,0 +1,26 @@
+# How model comparisons are judged (Phase 2 on). Log any change in docs/decisions.md.
+
+bootstrap:                 # resample whole STORMS, not rows: counties in one storm share an outcome
+  n_resamples: 2000
+  seed: 535
+  level: 0.95              # central interval of the bootstrap distribution
+
+# [model, reference] pairs, reported as model MINUS reference: negative = the first is better.
+# Names are columns of results/metrics/predictions_val.parquet.
+comparisons:
+  - [lgbm_full_raw, climatology_mean]          # does LightGBM beat the baseline that targets
+  - [lgbm_full_log, climatology_median]        # the same statistic? (raw ~ mean, log ~ median)
+  - [lgbm_full_raw, persistence]
+  - [lgbm_pre_storm_raw, climatology_mean]
+  - [lgbm_pre_storm_log, climatology_median]
+  - [lgbm_full_raw, lgbm_pre_storm_raw]        # what the perfect-forecast weather is worth
+  - [lgbm_full_log, lgbm_pre_storm_log]
+# The NOAA-column ablation (2026-11-02) is recorded in decisions.md; its two columns are now dropped.
+
+# Robustness checks (Phase 2): each variant reruns the baselines, the four LightGBM models and the
+# bootstrap comparisons above on a changed copy of the panel, next to the main run.
+robustness:
+  - name: sustained_1h            # target = highest level held for a full hour (Phase 1 labels),
+    target: peak_sustained_1h_frac  # so one-slot feed glitches can't set the peak
+  - name: no_spiky                # drop rows whose peak is a short spike (sustained < 25% of
+    drop_rows_where: peak_spiky   # the peak; ~9% of rows), from train and validation alike
