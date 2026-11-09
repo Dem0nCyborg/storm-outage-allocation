@@ -35,3 +35,8 @@ crps_comparisons:
   - [lgbmq_full_log, lgbmq_pre_storm_log]    # what the weather forecast is worth, as a distribution
   - [lgbmq_full_raw, lgbmq_pre_storm_raw]
   - [climatology_dist, climatology_median]   # is a distribution better than a number, even for history?
+  - [lgbmq_full_log_cp, lgbmq_full_log]      # does the conformal correction cost CRPS?
+  - [lgbmq_full_raw_cp, lgbmq_full_raw]
+  - [lgbmq_full_log_cp, lgbm_full_log]       # exit test, after the correction
+  - [lgbmq_full_log_cp, climatology_dist]    # calibrated model vs. calibrated history
+  - [lgbmq_full_raw_cp, climatology_dist]

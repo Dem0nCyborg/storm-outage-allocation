@@ -277,6 +277,16 @@ def load_baselines() -> BaselinesCfg:
 
 
 # ---------------- models/lgbm_quantile.yaml ----------------
+class ConformalCfg(_Strict):
+    scales: list[Literal["raw", "log"]] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _unique(self) -> ConformalCfg:
+        if len(set(self.scales)) != len(self.scales):
+            raise ValueError(f"duplicate conformal scales: {self.scales}")
+        return self
+
+
 class LgbmQuantileCfg(_Strict):
     target: str
     quantiles: list[float] = Field(min_length=2)
@@ -287,6 +297,7 @@ class LgbmQuantileCfg(_Strict):
     max_rounds: int = Field(gt=0)
     early_stopping_rounds: int = Field(gt=0)
     fixed: dict[str, int | float]
+    conformal: ConformalCfg | None = None  # None: no recalibration step
 
     @model_validator(mode="after")
     def _levels_ok(self) -> LgbmQuantileCfg:

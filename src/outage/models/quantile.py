@@ -13,15 +13,23 @@ Baseline distribution, ``climatology_dist``: each county's own training storm pe
 empirical distribution (the state's when the county has fewer than ``min_storms``). Point
 models enter the comparison with CRPS = |error|.
 
+**Conformal recalibration** (``conformal`` in the config; ``evaluation/conformal.py``): each
+model is refitted leave-one-training-year-out with the same tree size and, per level, the number
+of rounds its early-stopped model used; the out-of-fold quantiles on 2019-2022 give one shift per
+level, applied to the 2023 forecast as ``<model>_cp``. 2023 never enters the shift.
+
 Run ``python -m outage.models.quantile``. Writes to results/metrics/:
 quantile_val.parquet (scores), quantile_predictions_val.parquet (every quantile of every model),
-quantile_calibration_val.parquet (coverage per level), crps_bootstrap_val.parquet; boosters to
-models/lgbm_quantile/.
+quantile_calibration_val.parquet (coverage per level), quantile_coverage_ci_val.parquet (storm
+bootstrap intervals for the headline coverages), crps_bootstrap_val.parquet,
+conformal_shifts_val.parquet and conformal_scale_choice_val.parquet; to models/lgbm_quantile/:
+the boosters and oof_train.parquet (out-of-fold training quantiles, for the Phase 4 copula).
 """
 
 from __future__ import annotations
 
 import time
+from typing import NamedTuple
 
 import lightgbm as lgb
 import numpy as np
@@ -30,8 +38,22 @@ import pandas as pd
 from outage import paths
 from outage.config import LgbmQuantileCfg, load_lgbm_quantile
 from outage.evaluation import calibration as cal
+from outage.evaluation import conformal as cp
 from outage.evaluation.crps import crps_quantiles, crps_sample_groups
 from outage.models.lgbm_point import Transform
+
+CP_SUFFIX = "_cp"
+
+
+class QuantileRun(NamedTuple):
+    summary: pd.DataFrame  # one row per distributional forecast
+    calibration: pd.DataFrame  # share below each level, per forecast
+    predictions: pd.DataFrame  # 2023 rows: every quantile of every forecast
+    losses: dict  # name -> per-row CRPS (point models: |error|)
+    models: dict  # (feature_set, transform, seed) -> {tau: fitted model}
+    shifts: pd.DataFrame  # conformal shift per model / scale / level (empty without conformal)
+    scale_choice: pd.DataFrame  # leave-one-year-out CRPS of each conformal scale
+    oof: pd.DataFrame  # training rows: out-of-fold quantiles of every model
 
 
 def model_name(fs_name: str, kind: str) -> str:
@@ -80,6 +102,27 @@ def fit_quantiles(X_tr, z_tr, X_va, z_va, cfg: LgbmQuantileCfg, params: dict, se
         )
         models[tau] = m
     return models
+
+
+def oof_quantiles(X, z, folds, cfg: LgbmQuantileCfg, params: dict, rounds: dict, tf: Transform):
+    """Out-of-fold quantiles on the training block: for each fold, one model per level fitted on
+    the other folds with the number of rounds in ``rounds[seed][tau]`` (no early stopping, so no
+    held-out data is needed), seeds averaged as in the main fit. Returns (n, k), sorted rows."""
+    folds = np.asarray(folds)
+    out = np.empty((len(z), len(cfg.quantiles)))
+    for f in np.unique(folds):
+        te = folds == f
+        Qs = []
+        for seed in cfg.seeds:
+            cols = []
+            for tau in cfg.quantiles:
+                m = make_model(cfg, params, tau, seed)
+                m.set_params(n_estimators=max(1, int(rounds[seed][tau])))
+                m.fit(X[~te], z[~te])
+                cols.append(m.predict(X[te]))
+            Qs.append(tf.inverse(np.sort(np.column_stack(cols), axis=1)))
+        out[te] = np.sort(np.mean(Qs, axis=0), axis=1)
+    return out
 
 
 def predict_quantiles(models: dict, X, tf: Transform) -> tuple[np.ndarray, float]:
@@ -144,8 +187,8 @@ def scores(name: str, y, Q, taus, crps, crossed=np.nan, rounds=np.nan) -> tuple[
 
 
 def run(panel: pd.DataFrame, cfg: LgbmQuantileCfg | None = None, verbose: bool = False):
-    """Fit, predict 2023, score. Returns (summary, calibration, predictions, losses, models)."""
-    from outage.config import load_baselines
+    """Fit, predict 2023, recalibrate, score. Returns a ``QuantileRun``."""
+    from outage.config import load_baselines, load_splits
     from outage.evaluation.splits import time_split
     from outage.features.tabular import feature_set, make_X
 
@@ -154,11 +197,26 @@ def run(panel: pd.DataFrame, cfg: LgbmQuantileCfg | None = None, verbose: bool =
     split = time_split(panel)
     train, val = panel.iloc[split.train], panel.iloc[split.val]
     y_tr, y_va = train[cfg.target].to_numpy(float), val[cfg.target].to_numpy(float)
+    folds = cp.year_folds(train["issue_time"], load_splits().time_split.train_years)
     settings = tree_settings()
     grid_keys = ["num_leaves", "min_child_samples"]
 
     preds = val[["storm_id", "fips", "issue_time", cfg.target]].reset_index(drop=True)
+    oof = train[["storm_id", "fips", "issue_time", cfg.target]].reset_index(drop=True)
+    oof["fold"] = folds
     rows, calib, losses, models = [], [], {}, {}
+    shift_rows, choice = [], []
+
+    def add(name, Q, crossed=np.nan, rounds=np.nan):
+        crps = crps_quantiles(y_va, Q, taus)
+        row, qc = scores(name, y_va, Q, taus, crps, crossed, rounds)
+        rows.append(row)
+        calib.append(qc)
+        losses[name] = crps
+        for j, tau in enumerate(taus):
+            preds[col(name, tau)] = Q[:, j]
+        return row
+
     for fs_name in cfg.feature_sets:
         fs = feature_set(panel.columns, fs_name)
         X_tr, X_va = make_X(train, fs), make_X(val, fs)
@@ -167,7 +225,7 @@ def run(panel: pd.DataFrame, cfg: LgbmQuantileCfg | None = None, verbose: bool =
             tf = Transform(kind, cfg.log_eps)
             params = {k: int(settings.loc[(fs_name, kind), k]) for k in grid_keys}
             t0 = time.perf_counter()
-            Qs, crossed, rounds = [], [], []
+            Qs, crossed, rounds, best = [], [], [], {}
             for seed in cfg.seeds:
                 ms = fit_quantiles(
                     X_tr, tf.forward(y_tr), X_va, tf.forward(y_va), cfg, params, seed
@@ -176,24 +234,34 @@ def run(panel: pd.DataFrame, cfg: LgbmQuantileCfg | None = None, verbose: bool =
                 Qs.append(Q)
                 crossed.append(c)
                 rounds += [m.best_iteration_ for m in ms.values()]
+                best[seed] = {tau: m.best_iteration_ for tau, m in ms.items()}
                 models[(fs_name, kind, seed)] = ms
             Q = np.sort(np.mean(Qs, axis=0), axis=1)
-            crps = crps_quantiles(y_va, Q, taus)
-            row, qc = scores(
-                name, y_va, Q, taus, crps, float(np.mean(crossed)), float(np.mean(rounds))
+            row = add(name, Q, float(np.mean(crossed)), float(np.mean(rounds)))
+            msg = f"{name:<26} {params}  CRPS {100 * row['crps']:.3f} pp  " + (
+                f"80% interval covers {row.get('cover_80', np.nan):.1%}"
             )
-            rows.append(row)
-            calib.append(qc)
-            losses[name] = crps
-            for j, tau in enumerate(taus):
-                preds[col(name, tau)] = Q[:, j]
-            if verbose:
-                print(
-                    f"{name:<22} {params}  CRPS {100 * row['crps']:.3f} pp  "
-                    f"80% interval covers {row.get('cover_80', np.nan):.1%}  "
-                    f"({time.perf_counter() - t0:.0f}s)",
-                    flush=True,
+            if cfg.conformal is not None:
+                Qo = oof_quantiles(X_tr, tf.forward(y_tr), folds, cfg, params, best, tf)
+                for j, tau in enumerate(taus):
+                    oof[col(name, tau)] = Qo[:, j]
+                scale, table = cp.choose_scale(
+                    y_tr, Qo, taus, folds, cfg.conformal.scales, cfg.log_eps
                 )
+                choice.append(table.assign(model=name))
+                for sc in cfg.conformal.scales:
+                    c = cp.shifts(y_tr, Qo, taus, sc, cfg.log_eps)
+                    shift_rows += [
+                        {"model": name, "scale": sc, "tau": t, "shift": float(v),
+                         "chosen": sc == scale}
+                        for t, v in zip(taus, c, strict=True)
+                    ]  # fmt: skip
+                    if sc == scale:
+                        r = add(name + CP_SUFFIX, cp.apply_shifts(Q, c, sc, cfg.log_eps))
+                msg += f"  | {name + CP_SUFFIX} ({scale} scale) CRPS {100 * r['crps']:.3f} pp"
+                msg += f", 80% covers {r.get('cover_80', np.nan):.1%}"
+            if verbose:
+                print(f"{msg}  ({time.perf_counter() - t0:.0f}s)", flush=True)
 
     base = load_baselines()
     crps_c, Q_c = climatology_dist(train, val, cfg.target, taus, base.climatology.min_storms)
@@ -212,7 +280,18 @@ def run(panel: pd.DataFrame, cfg: LgbmQuantileCfg | None = None, verbose: bool =
         if c.startswith(("lgbm_", "climatology_", "persistence")):
             losses[c] = np.abs(point[c].to_numpy(float) - y_va)
 
-    return pd.DataFrame(rows), pd.concat(calib, ignore_index=True), preds, losses, models
+    return QuantileRun(
+        summary=pd.DataFrame(rows),
+        calibration=pd.concat(calib, ignore_index=True),
+        predictions=preds,
+        losses=losses,
+        models=models,
+        shifts=pd.DataFrame(shift_rows, columns=["model", "scale", "tau", "shift", "chosen"]),
+        scale_choice=(
+            pd.concat(choice, ignore_index=True) if choice else pd.DataFrame(columns=["model"])
+        ),
+        oof=oof,
+    )
 
 
 def main() -> None:
@@ -221,12 +300,32 @@ def main() -> None:
 
     cfg, ecfg = load_lgbm_quantile(), load_evaluation()
     panel = pd.read_parquet(paths.PANEL)
-    summary, calib, preds, losses, models = run(panel, cfg, verbose=True)
+    res = run(panel, cfg, verbose=True)
+    summary, calib, preds, losses, models = res[:5]
+    taus = list(cfg.quantiles)
     b = ecfg.bootstrap
+    comparisons = [p for p in ecfg.crps_comparisons if set(p) <= set(losses)]
     _, diffs = bootstrap_losses(
-        preds["storm_id"], preds[cfg.target], losses, ecfg.crps_comparisons,
+        preds["storm_id"], preds[cfg.target], losses, comparisons,
         n_resamples=b.n_resamples, seed=b.seed, level=b.level,
     )  # fmt: skip
+    ci = pd.concat(
+        [
+            cal.coverage_bootstrap(
+                preds["storm_id"],
+                preds[cfg.target],
+                preds[[col(name, t) for t in taus]].to_numpy(),
+                taus,
+                n_resamples=b.n_resamples,
+                seed=b.seed,
+                level=b.level,
+            ).assign(
+                model=name
+            )  # fmt: skip
+            for name in summary["model"]
+        ],
+        ignore_index=True,
+    )
     h = config_hash(load_splits(), load_features(), cfg, ecfg)
 
     m = paths.METRICS_DIR
@@ -234,8 +333,15 @@ def main() -> None:
     calib.assign(config_hash=h).to_parquet(m / "quantile_calibration_val.parquet", index=False)
     preds.assign(config_hash=h).to_parquet(m / "quantile_predictions_val.parquet", index=False)
     diffs.assign(config_hash=h).to_parquet(m / "crps_bootstrap_val.parquet", index=False)
+    ci.assign(config_hash=h).to_parquet(m / "quantile_coverage_ci_val.parquet", index=False)
     out = paths.MODELS_DIR / "lgbm_quantile"
     out.mkdir(parents=True, exist_ok=True)
+    if cfg.conformal is not None:
+        res.shifts.assign(config_hash=h).to_parquet(m / "conformal_shifts_val.parquet", index=False)
+        res.scale_choice.assign(config_hash=h).to_parquet(
+            m / "conformal_scale_choice_val.parquet", index=False
+        )
+        res.oof.assign(config_hash=h).to_parquet(out / "oof_train.parquet", index=False)
     for (fs_name, kind, seed), ms in models.items():
         for tau, mod in ms.items():
             mod.booster_.save_model(
@@ -272,6 +378,23 @@ def main() -> None:
             index=False
         )
     )
+    c = ci[ci["model"].isin([n for n in summary["model"] if n.startswith("lgbmq_full")]
+                            + ["climatology_dist"])].copy()  # fmt: skip
+    for k in ("value", "lo", "hi"):
+        c[k] = (100 * c[k]).round(1)
+    print("\nCoverage with storm-bootstrap 95% intervals (%, nominal in the metric name):")
+    print(
+        c.pivot(index="model", columns="metric", values="value").astype(str)
+        .add(" [").add(c.pivot(index="model", columns="metric", values="lo").astype(str))
+        .add(", ").add(c.pivot(index="model", columns="metric", values="hi").astype(str))
+        .add("]").to_string()
+    )  # fmt: skip
+    if cfg.conformal is not None:
+        sc = res.scale_choice.copy()
+        for k in ("crps", "calibration_error"):
+            sc[k] = (100 * sc[k]).round(3)
+        print("\nConformal scale, chosen on the training years (leave-one-year-out; pp):")
+        print(sc.pivot(index="model", columns="scale", values="crps").to_string())
 
 
 if __name__ == "__main__":

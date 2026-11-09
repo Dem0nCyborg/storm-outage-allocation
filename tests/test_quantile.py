@@ -92,10 +92,12 @@ def test_missing_point_results_are_refused(tmp_path, monkeypatch):
 
 # --------------------------------------------------------------------------- end to end
 def test_end_to_end_on_a_gust_driven_panel(synthetic):
-    cfg = _cfg()
-    summary, calib, preds, losses, models = qm.run(synthetic, cfg)
+    cfg = _cfg(conformal=None)
+    res = qm.run(synthetic, cfg)
+    summary, calib, preds, losses, models = res[:5]
     names = {qm.model_name(f, t) for f in cfg.feature_sets for t in cfg.transforms}
     assert names | {"climatology_dist"} == set(summary["model"])
+    assert res.shifts.empty and res.scale_choice.empty  # no conformal step when disabled
     s = summary.set_index("model")
     # outcome is driven by fc_max_gust: the full models must beat county history and pre_storm
     for t in cfg.transforms:
@@ -119,3 +121,31 @@ def test_several_seeds_are_averaged(synthetic):
     assert len(two[4]) == 2 * 4
     c = qm.col("lgbmq_full_raw", 0.5)
     assert not np.array_equal(one[c], two[2][c])  # the second seed changes the forecast
+
+
+def test_conformal_step_adds_corrected_models(synthetic):
+    cfg = _cfg(conformal={"scales": ["raw", "log"]})
+    res = qm.run(synthetic, cfg)
+    names = [qm.model_name(f, t) for f in cfg.feature_sets for t in cfg.transforms]
+    cp_names = [n + qm.CP_SUFFIX for n in names]
+    assert set(cp_names) <= set(res.summary["model"]) and set(cp_names) <= set(res.losses)
+    for n in cp_names:
+        Q = res.predictions[[qm.col(n, t) for t in cfg.quantiles]].to_numpy()
+        assert (np.diff(Q, axis=1) >= 0).all() and Q.min() >= 0 and Q.max() <= 1
+    # one chosen scale per model, both scales' shifts recorded, one shift per level
+    sh = res.shifts
+    assert sh.groupby("model")["scale"].nunique().eq(2).all()
+    assert sh[sh["chosen"]].groupby("model")["scale"].nunique().eq(1).all()
+    assert len(sh) == len(names) * 2 * len(cfg.quantiles)
+    # the out-of-fold table covers every training row, one fold per training year
+    assert res.oof["fold"].nunique() == 4
+    assert {qm.col(n, t) for n in names for t in cfg.quantiles} <= set(res.oof.columns)
+    # the corrected 2023 forecast is the uncorrected one moved by the recorded shifts
+    from outage.evaluation import conformal as cp
+
+    n = names[0]
+    row = sh[(sh["model"] == n) & sh["chosen"]].sort_values("tau")
+    Q0 = res.predictions[[qm.col(n, t) for t in cfg.quantiles]].to_numpy()
+    expect = cp.apply_shifts(Q0, row["shift"].to_numpy(), row["scale"].iloc[0], cfg.log_eps)
+    got = res.predictions[[qm.col(n + qm.CP_SUFFIX, t) for t in cfg.quantiles]].to_numpy()
+    assert got == pytest.approx(expect)

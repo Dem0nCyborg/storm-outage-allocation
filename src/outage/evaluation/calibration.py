@@ -52,3 +52,52 @@ def interval_coverage(y, Q, taus, levels=NOMINAL) -> pd.DataFrame:
 def calibration_error(y, Q, taus) -> float:
     """Mean absolute gap between nominal and observed one-sided coverage, over all levels."""
     return float(quantile_coverage(y, Q, taus)["error"].abs().mean())
+
+
+def coverage_indicators(y, Q, taus) -> dict[str, np.ndarray]:
+    """Per-row 0/1 indicators whose means are the headline coverages: ``cover_xx`` (inside the
+    central xx% interval) and ``below_qxx`` (at or below the xx% quantile, for 0.95 / 0.99)."""
+    y = np.asarray(y, dtype=float)
+    Q = np.asarray(Q, dtype=float)
+    pos = {round(float(t), 6): i for i, t in enumerate(taus)}
+    out = {}
+    for lvl in NOMINAL:
+        lo, hi = round((1 - lvl) / 2, 6), round((1 + lvl) / 2, 6)
+        if lo in pos and hi in pos:
+            inside = (y >= Q[:, pos[lo]]) & (y <= Q[:, pos[hi]])
+            out[f"cover_{int(round(100 * lvl))}"] = inside.astype(float)
+    for t in (0.95, 0.99):
+        if t in pos:
+            out[f"below_q{int(round(100 * t))}"] = (y <= Q[:, pos[t]]).astype(float)
+    return out
+
+
+def coverage_bootstrap(
+    storm_ids, y, Q, taus, n_resamples: int = 2000, seed: int = 535, level: float = 0.95
+) -> pd.DataFrame:
+    """Storm-bootstrap interval for each headline coverage (counties in one storm share an
+    outcome, so rows are not independent). A calibrated forecast's interval contains the nominal
+    level; one entirely below it ("below nominal") is overconfident beyond sampling noise."""
+    from outage.evaluation.bootstrap import resample, storm_groups
+
+    ind = coverage_indicators(y, Q, taus)
+    groups = storm_groups(storm_ids)
+    rng = np.random.default_rng(seed)
+    draws = {k: np.empty(n_resamples) for k in ind}
+    for b in range(n_resamples):
+        idx = resample(groups, rng)
+        for k, v in ind.items():
+            draws[k][b] = v[idx].mean()
+    a = (1 - level) / 2
+    rows = []
+    for k, v in ind.items():
+        nominal = int(k.split("_")[1].lstrip("q")) / 100
+        lo, hi = np.quantile(draws[k], [a, 1 - a])
+        verdict = (
+            "below nominal" if hi < nominal else "above nominal" if lo > nominal else "consistent"
+        )
+        rows.append(
+            {"metric": k, "nominal": nominal, "value": float(v.mean()), "lo": float(lo),
+             "hi": float(hi), "verdict": verdict}
+        )  # fmt: skip
+    return pd.DataFrame(rows)

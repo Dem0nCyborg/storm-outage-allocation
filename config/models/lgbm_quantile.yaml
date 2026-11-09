@@ -21,3 +21,12 @@ fixed:                            # same as the point model
   subsample_freq: 1
   colsample_bytree: 0.8
   reg_lambda: 1.0
+
+# Conformal recalibration (roadmap 3.4, docs/decisions.md 2026-11-09). The quantiles are refitted
+# leave-one-TRAINING-year-out (same tree size, rounds fixed at each level's early-stopped count),
+# and each level is shifted so that, on those out-of-fold rows, the share below it equals its
+# level. 2023 is never used to fit the shift. The scale (shift by a fraction of customers, or by
+# a factor) is the one with the lower leave-one-year-out CRPS on the training years.
+# Corrected models are named <model>_cp.
+conformal:
+  scales: [raw, log]

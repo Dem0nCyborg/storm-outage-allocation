@@ -12,6 +12,63 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-09 — Phase 3 step 2: conformal recalibration (`evaluation/conformal.py`, `models/quantile.py`)
+- **Why:** the quantile models are overconfident (80% interval → 74%), and the storm bootstrap
+  says it is real (80% coverage of lgbmq full log: 74.6% [71.9, 77.0]; the interval excludes 80).
+  It is **not a 2023 effect**: leave-one-year-out predictions on 2019–2022 are just as narrow
+  (73–74% at 80%). Trees fit their quantiles to the storms they were trained on, so new storms
+  land outside more often. A correction learned on the training years should therefore carry over.
+- **Method: split-conformal, one level at a time.** Score = g(y) − g(q_τ); the shift for level τ
+  is the ⌈τ(n+1)⌉-th smallest score; q'_τ = g⁻¹(g(q_τ) + shift), rows re-sorted. Correcting every
+  level (not only one interval, as in CQR) fixes the whole distribution: CRPS, the 50/80/90%
+  intervals and the one-sided 95/99% levels. Guarantee under exchangeability: P(y ≤ q'_τ) ≥ τ
+  (and < τ + 1/(n+1) without ties). Tested on synthetic data (`tests/test_conformal.py`).
+- **Calibration rows = out-of-fold predictions on the training years, leave-one-year-out**
+  (4 folds; the storm issued 2018-12-31 joins 2019). Each fold refits every level with the frozen
+  tree size and the round count its early-stopped model used, so no held-out data is needed and
+  **2023 is never used to fit the shift**: 2023 stays an honest check of the correction.
+  Years, not random storm folds: the narrowness to correct is the one seen on unseen years.
+  Alternative considered: calibrating on half of the 2023 storms. Rejected: it halves the
+  validation set (230 storms) and leaves the correction unchecked on the year it was fitted to.
+- **Scale g:** raw (every county moves by the same fraction of customers) or log(y + 1e-4)
+  (every county moves by the same factor). Chosen per model by leave-one-year-out CRPS on the
+  training years, again without 2023: log for full log, both pre_storm models; raw for full raw
+  (a near tie: 1.5165 vs 1.5168 pp). Shifts on lgbmq full log: q99 × 1.52, q95 × 1.31,
+  q90 × 1.17, q5/q10 × 0.78.
+- **Caveat:** on the training years themselves (out of fold) the correction leaves CRPS flat
+  (full log 1.506 → 1.503; full raw 1.514 → 1.517). Its job is calibration; the CRPS change on
+  2023 below is a small bonus, not a claim.
+- **2023 validation results** (CRPS, pp; storm bootstrap 95%):
+
+  | model | CRPS | CRPS top decile | 80% covers | 90% covers | below q95 | below q99 | cal. error |
+  |---|---|---|---|---|---|---|---|
+  | lgbmq full log | 1.471 | 9.32 | 74.6% | 85.2% | 92.5% | 98.3% | 2.33 |
+  | **lgbmq full log, conformal** | **1.458** | **8.82** | **80.2%** | **91.3%** | **95.3%** | **99.4%** | 0.72 |
+  | lgbmq full raw | 1.470 | 9.06 | 74.2% | 85.0% | 92.3% | 98.6% | 2.13 |
+  | lgbmq full raw, conformal | 1.470 | 8.86 | 80.4% | 91.4% | 95.2% | 99.2% | 0.68 |
+  | climatology_dist | 1.573 | 9.69 | 80.2% | 89.3% | 94.0% | 97.8% | 1.16 |
+
+  - **Calibrated now:** every headline coverage of both corrected full models is consistent with
+    its nominal level in the storm bootstrap (e.g. 80%: 80.2% [77.6, 82.6]); before, the 50/80/
+    90/95% levels were all below nominal. Mean calibration error 2.3 → 0.7 pp.
+  - **No CRPS cost:** conformal vs. uncorrected, CRPS −0.8% (log) / 0.0% (raw), not clear.
+    **Top decile improves clearly:** −5.3% (log) / −2.1% (raw). The upper quantiles move up,
+    which is where the model under-called intensity (Phase 2 handover §9).
+  - **Exit test still passes:** full log conformal vs. the best point model: CRPS −21.6%, top
+    decile −25.4% (both clear).
+  - **New:** vs. county history, the corrected models now win on the largest outages too
+    (top decile −8.9% log / −8.5% raw, clear; CRPS −7.3% / −6.6%, clear). Uncorrected, the top
+    decile difference was not clear.
+  - pre_storm models: same pattern (80% coverage 76% → 82%; CRPS unchanged).
+- **Files:** `conformal_shifts_val.parquet` (shift per model / scale / level),
+  `conformal_scale_choice_val.parquet`, `quantile_coverage_ci_val.parquet` (storm-bootstrap
+  intervals for every headline coverage), corrected forecasts as `<model>_cp` in the existing
+  quantile files. Out-of-fold training quantiles in `models/lgbm_quantile/oof_train.parquet`
+  (git-ignored, 4 MB): Phase 4's copula needs PIT values from forecasts that did not see the
+  storm, which in-sample quantiles would not give. `quantile_predictions_val.parquet` is now
+  1.6 MB, under the 2 MB pre-commit limit; the deep ensemble reuses the same column names.
+- Runtime: the quantile step goes from ~30 s to ~75 s (the out-of-fold refits).
+
 ## 2026-11-09 — Phase 3 step 1: CRPS, calibration, quantile LightGBM (`evaluation/crps.py`, `models/quantile.py`)
 - **CRPS** = 2 × ∫ pinball_τ(y, Q(τ)) dτ, in the target's units (percentage points of county
   customers). A point forecast's CRPS is exactly its absolute error (`tests/test_crps.py`), so the
