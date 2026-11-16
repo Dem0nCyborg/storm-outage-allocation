@@ -101,3 +101,26 @@ def coverage_bootstrap(
              "hi": float(hi), "verdict": verdict}
         )  # fmt: skip
     return pd.DataFrame(rows)
+
+
+def level_coverage_bootstrap(
+    storm_ids, y, Q, taus, n_resamples: int = 2000, seed: int = 535, level: float = 0.95
+) -> pd.DataFrame:
+    """Share of rows at or below each quantile level, with a storm-bootstrap interval: the data
+    of a reliability diagram. One row per level: tau, share_below, lo, hi, gap (= share - tau)."""
+    from outage.evaluation.bootstrap import resample, storm_groups
+
+    y = np.asarray(y, dtype=float)
+    below = (y[:, None] <= np.asarray(Q, dtype=float)).astype(float)  # (n, k)
+    groups = storm_groups(storm_ids)
+    rng = np.random.default_rng(seed)
+    draws = np.empty((n_resamples, below.shape[1]))
+    for b in range(n_resamples):
+        draws[b] = below[resample(groups, rng)].mean(axis=0)
+    a = (1 - level) / 2
+    lo, hi = np.quantile(draws, [a, 1 - a], axis=0)
+    share = below.mean(axis=0)
+    return pd.DataFrame(
+        {"tau": list(taus), "share_below": share, "lo": lo, "hi": hi,
+         "gap": share - np.asarray(taus, dtype=float)}
+    )  # fmt: skip

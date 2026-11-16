@@ -1,11 +1,12 @@
-"""All Phase 2 figures, from the trained models and saved predictions (run `make train` first).
+"""All figures, from the trained models and saved predictions (run `make train` first).
 
   SHAP importance       results/figures/importance_full_{raw,log}.png
   predicted vs actual   results/figures/maps/<storm>_lgbm_full_raw.png (12 largest 2023 storms)
   interactive playback  results/figures/playback/<storm>.html (Isaias + 3 largest 2023 storms)
   storm video           results/figures/animations/20200804_02.mp4 (~1 min; skip with --no-video)
+  calibration (Phase 3) results/figures/calibration_val.png (after outage.models.quantile)
 
-Each also runs alone: `python -m outage.viz.{importance,maps,playback,animate} --help`.
+Each also runs alone: `python -m outage.viz.{importance,maps,playback,animate,calibration} --help`.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import time
 import pandas as pd
 
 from outage import paths
-from outage.viz import animate, importance, maps, playback
+from outage.viz import animate, calibration, importance, maps, playback
 
 N_PLAYBACK = 3  # largest validation storms that get an interactive page, besides Isaias
 
@@ -35,6 +36,7 @@ def main(argv=None) -> None:
         ("importance", lambda: importance.main([])),
         ("maps", lambda: maps.main([])),
         ("playback", lambda: playback.main(playback_storms())),
+        ("calibration", lambda: calibration.main([])),
     ]
     if not a.no_video:
         steps.append(("animate", lambda: animate.main([])))

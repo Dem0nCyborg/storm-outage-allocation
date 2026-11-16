@@ -12,6 +12,37 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-16 — Phase 3 step 4: calibration plot (`viz/calibration.py`; roadmap exit item)
+- **Figure:** `results/figures/calibration_val.png` (numbers in
+  `results/metrics/calibration_curve_val.parquet`; in `make figures`). Left: reliability diagram
+  (quantile level vs. share of 2023 storm-counties at or below that quantile). Right: the gap
+  (share − level) in pp per level, with storm-bootstrap 95% intervals
+  (`calibration.level_coverage_bootstrap`, 2000 resamples). The right panel is the one to read:
+  gaps of 2–3 pp are invisible on a 0–1 axis.
+- **Forecasts shown:** the model carried forward (`lgbmq_full_log_qavg_cp`), the uncorrected
+  single model (`lgbmq_full_log`), county storm history (`climatology_dist`). Any ≤3 can be
+  plotted with `--models`; `--split test` is ready for the one-time 2024 run.
+- **Deviation, quantified** (mean |gap| over the 8 levels; per-level gaps in pp):
+
+  | level | 5% | 10% | 25% | 50% | 75% | 90% | 95% | 99% | mean \|gap\| |
+  |---|---|---|---|---|---|---|---|---|---|
+  | uncorrected | +2.5 | +2.0 | +0.8 | −3.3 | −3.5 | −3.4 | −2.5 | −0.7 | 2.3 |
+  | **5 seeds + conformal** | −0.2 | −0.9 | −1.3 | −0.5 | −0.3 | −0.6 | 0.0 | +0.3 | **0.5** |
+  | county history | +2.4 | +1.4 | +0.7 | −0.7 | −0.9 | −1.0 | −1.0 | −1.2 | 1.2 |
+
+  - Uncorrected: lower quantiles too high and upper ones too low, i.e. too narrow, and shifted
+    low in the middle (the model under-calls intensity). Gaps clear of sampling noise at 5, 10,
+    90 and 95%.
+  - Corrected ensemble: no level's gap is distinguishable from zero; largest −1.3 pp (at 25%).
+  - County history: too high at 5% (clear), otherwise within noise.
+- **Per-level intervals are wide** (often ±3–4 pp around the middle levels): with 230 storms and
+  outcomes shared within a storm, one level alone rarely settles calibration. The interval-
+  coverage tests in step 2 (pooled over both tails) are the stronger evidence; the plot shows
+  where the miscalibration is.
+- Colors: categorical slots 1–3 of the reference palette, validated for all pairs (CVD ΔE ≥ 9.2);
+  aqua is under 3:1 contrast on the surface, so every series also has its own marker and a
+  direct label.
+
 ## 2026-11-09 — Phase 3 step 3: deep ensemble (`models/quantile.py`, `combine_seeds`)
 - **What:** 5 seeds (535–539) of every quantile model. Each seed is a complete model: its own
   bagging and feature-fraction draws (LightGBM `random_state`), its own early stopping on 2023.
