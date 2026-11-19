@@ -12,6 +12,27 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-16 — Phase 3 step 5: `make` wiring
+- `make train` → `scripts/train_all.py`: baselines → LightGBM point grid → **quantile step**
+  (quantile models, 5-seed ensembles, conformal correction, CRPS and coverage bootstrap). The
+  quantile step reads the point models' tree sizes and predictions, so it runs last. ~11 min
+  in all; `make train ARGS=--quick` stops after Phase 2 (~1 min).
+- `make quantile` runs the Phase 3 step alone (after a `make train ARGS=--quick`).
+- The CRPS bootstrap stays inside the quantile step rather than moving to `make eval`: it needs
+  the per-row losses of every forecast, which the step already holds; `make eval` keeps the
+  Phase 2 point-metric bootstrap and robustness reruns.
+- `make figures` now ends with the calibration plot; `make all` = train → eval → figures covers
+  Phases 2 and 3.
+- Fixed a test leak: `test_figure_steps` replaced every figure step with a recorder except the
+  new calibration step, so `make test` was quietly re-drawing `calibration_val.png` from the real
+  results. All steps are now recorded, and `test_train_steps` covers the quantile step and
+  `--quick`.
+- Checked: a full `make train` from the committed state reproduces every file in
+  `results/metrics/`.
+- `tests/test_phase1_data.py` now skips when the 15-minute grid is missing, not only when
+  `panel.parquet` is: a clone with just the panel (no raw data) failed 4 grid tests instead of
+  skipping them. Found while rebuilding the project from GitHub + the panel on 2026-11-19.
+
 ## 2026-11-16 — Phase 3 step 4: calibration plot (`viz/calibration.py`; roadmap exit item)
 - **Figure:** `results/figures/calibration_val.png` (numbers in
   `results/metrics/calibration_curve_val.parquet`; in `make figures`). Left: reliability diagram

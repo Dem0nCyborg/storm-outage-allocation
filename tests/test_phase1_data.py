@@ -7,7 +7,11 @@ import pytest
 
 from outage import paths
 
-needs_data = pytest.mark.skipif(not paths.PANEL.exists(), reason="run `make data` first")
+# These tests read the 15-minute grid (built from the raw EAGLE-I data), so they skip when the
+# grid is missing, even if panel.parquet is present (e.g. a fresh clone with only the panel).
+needs_data = pytest.mark.skipif(
+    not any(paths.GRID_DIR.glob("grid_*.parquet")), reason="needs the grid: run `make data`"
+)
 GRID = (paths.GRID_DIR / "grid_*.parquet").as_posix()
 
 

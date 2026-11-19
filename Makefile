@@ -1,4 +1,4 @@
-.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan train eval figures all app
+.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan train quantile eval figures all app
 
 PY := uv run python
 
@@ -43,16 +43,19 @@ weather:          ## fetch hourly weather for storm windows (needs internet; res
 	$(PY) -m outage.data.weather
 
 # ---------- Phase 2+: models, evaluation, figures ----------
-train:            ## fit every model on 2019-2022, tuned on 2023 (never touches 2024)
-	$(PY) scripts/train_all.py
+train:            ## fit every model on 2019-2022, tuned on 2023, never touching 2024 (~11 min; `ARGS=--quick` = Phase 2 only, ~1 min)
+	$(PY) scripts/train_all.py $(ARGS)
+
+quantile:         ## Phase 3 alone: quantile models, ensembles, conformal correction, CRPS (~10 min; after `make train ARGS=--quick`)
+	$(PY) -m outage.models.quantile
 
 eval:             ## storm bootstrap + robustness reruns on 2023 (`make eval ARGS=--quick` skips robustness)
 	$(PY) scripts/run_experiment.py $(ARGS)
 
-figures:          ## SHAP, predicted-vs-actual maps, interactive playback pages, storm MP4
+figures:          ## SHAP, predicted-vs-actual maps, playback pages, storm MP4, calibration plot
 	$(PY) scripts/make_figures.py $(ARGS)
 
-all: train eval figures   ## the whole Phase 2 chain after `make data`
+all: train eval figures   ## the whole Phase 2 + 3 chain after `make data`
 
 # ---------- later phases (placeholders) ----------
 app:

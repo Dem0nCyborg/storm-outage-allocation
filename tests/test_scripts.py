@@ -23,17 +23,24 @@ def calls(monkeypatch):
         return lambda *a, **k: seen.append((label, a))
 
     from outage.evaluation import bootstrap, robustness
-    from outage.models import lgbm_point, naive
-    from outage.viz import animate, importance, maps, playback
+    from outage.models import lgbm_point, naive, quantile
+    from outage.viz import animate, calibration, importance, maps, playback
 
-    for mod in (naive, lgbm_point, bootstrap, robustness, importance, maps, playback, animate):
+    mods = (naive, lgbm_point, quantile, bootstrap, robustness, importance, maps, playback, animate,
+            calibration)  # fmt: skip
+    for mod in mods:
         monkeypatch.setattr(mod, "main", recorder(mod.__name__.split(".")[-1]))
     return seen
 
 
-def test_train_runs_baselines_then_lightgbm(calls):
-    _load("train_all").main()
-    assert [c[0] for c in calls] == ["naive", "lgbm_point"]
+@pytest.mark.parametrize(
+    "argv, expect",
+    [([], ["naive", "lgbm_point", "quantile"]), (["--quick"], ["naive", "lgbm_point"])],
+)
+def test_train_steps(calls, argv, expect):
+    """Baselines, then the point grid, then the quantile step that reads both."""
+    _load("train_all").main(argv)
+    assert [c[0] for c in calls] == expect
 
 
 @pytest.mark.parametrize(
@@ -47,8 +54,8 @@ def test_experiment_steps(calls, argv, expect):
 @pytest.mark.parametrize(
     "argv, expect",
     [
-        ([], ["importance", "maps", "playback", "animate"]),
-        (["--no-video"], ["importance", "maps", "playback"]),
+        ([], ["importance", "maps", "playback", "calibration", "animate"]),
+        (["--no-video"], ["importance", "maps", "playback", "calibration"]),
     ],
 )
 def test_figure_steps(calls, monkeypatch, argv, expect):
