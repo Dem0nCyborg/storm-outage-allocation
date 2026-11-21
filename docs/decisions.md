@@ -12,6 +12,51 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-21 — Phase 3 step 6: CNN over ERA5 weather grids (`data/download_era5.py`, `features/grids.py`, `models/cnn.py`)
+**Data source: ERA5 hourly single levels (Copernicus CDS), not Open-Meteo.** Open-Meteo's free
+tier counts each grid point of a multi-location request as one call (10,000 a day), so 9x9
+patches for every storm would take weeks. ERA5 is the reanalysis Open-Meteo itself serves for
+history. Only the days a storm window touches are fetched: 1,520 days in
+71 months, area 37.5-46.25N, 81.75-71.25W at 0.25 deg. Seven fields: 10 m gust (`fg10`; the CDS
+long name is "10m wind gust since previous post-processing", not `i10fg`), u10, v10, total
+precipitation, snowfall, 2 m temperature, mean sea-level pressure.
+- **Request size: a year per request, not a month.** The CDS queue is the bottleneck, not the
+  transfer: on 2026-11-21 one-month requests sat in the queue for hours (the CDS was reported at
+  ~7,600 queued requests that month), so 71 monthly requests would have taken days. A request is
+  a month x day grid, so a year request fetches each needed month for the union of needed days
+  (~30% extra days; 7 requests in all) and the files are cut back into one set per month.
+  Requests Copernicus rejects as too large are halved (months, then days, then variables).
+- CDS queues at most 2 requests per user per dataset; a third is rejected ("Maximum number queued
+  requests"). The downloader keeps two in flight and waits (up to 3 h) on that rejection instead
+  of failing. Resumable through a manifest; a file that fails its checks stops the run instead of
+  being retried.
+- netCDF arrives as a zip of three files split by step type (instant / accumulated / max); each
+  is checked for variables, grid and hours before it counts.
+
+**Patches.** For each storm-county row: a 9x9 cell patch (2.25 deg) centred on the cell nearest
+the county centroid, over exactly the tabular `fc_` window (issue time to last event + 6 h), plus
+72 h before the issue time for antecedent precipitation. Ten channels: max gust, max sustained
+wind (kt), total and max-1h precipitation, snowfall, freezing precipitation (precip minus snow
+where 2 m temperature <= 0 C), min temperature, pressure drop, min pressure, 72 h prior
+precipitation. A row missing any hour gets NaN and the CNN refuses to train on it.
+- Checked against the tabular weather (Open-Meteo point series) on the 238 rows of the first
+  two months, centre cell vs county feature: correlation 0.88 for gust (mean 34.6 vs 36.7 kt),
+  0.81 wind, 0.95 total precip, 0.79 max 1 h precip, 0.99 min temperature and pressure drop,
+  0.96 prior precip, 0.60 freezing precip (a threshold quantity; expected to agree least).
+
+**Network** (roadmap 3.3): Conv(10->32, 3x3)-BN-ReLU-Conv(32->64, 3x3)-BN-ReLU-global average
+pool, joined with the 35 tabular `full` features, MLP 128-64, 8 quantile outputs made
+non-crossing by construction (base plus cumulative softplus steps). Pinball loss on
+log(peak_frac + 1e-4), AdamW, early stopping on 2023 (patience 25), 5 seeds averaged, and the
+Phase 3 conformal correction from leave-one-training-year-out predictions (each fold refitted
+for the epochs its seed chose). Inputs standardized on training rows only; skewed non-negative
+inputs log1p first; missing tabular values get the training median plus an indicator.
+- **Control: `mlp_full_log`**, the same network without the patch. cnn vs mlp isolates what the
+  grid adds; mlp vs LightGBM separates "neural network" from "weather grid".
+- Comparisons (storm bootstrap) in `evaluation.yaml: cnn_comparisons`.
+Alternative considered: a larger patch or a pretrained backbone. Not with 12,707 training rows from
+1,039 storms (rows of one storm share most of their patch).
+
 ## 2026-11-16 — Phase 3 step 5: `make` wiring
 - `make train` → `scripts/train_all.py`: baselines → LightGBM point grid → **quantile step**
   (quantile models, 5-seed ensembles, conformal correction, CRPS and coverage bootstrap). The

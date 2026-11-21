@@ -47,3 +47,11 @@ crps_comparisons:
   - [lgbmq_full_raw_mix_cp, lgbmq_full_raw_cp]
   - [lgbmq_full_raw_mix_cp, lgbmq_full_raw_qavg_cp]
   - [lgbmq_full_raw_qavg_cp, lgbmq_full_log_qavg_cp]  # which ensemble to carry forward
+
+# CNN comparisons (Phase 3, models/cnn.py), model MINUS reference on mean CRPS. All corrected
+# 5-seed ensembles, so each pair differs in one thing only.
+cnn_comparisons:
+  - [cnn_full_log_qavg_cp, mlp_full_log_qavg_cp]     # what the weather grid adds (same network)
+  - [mlp_full_log_qavg_cp, lgbmq_full_log_qavg_cp]   # neural network vs trees, same inputs
+  - [cnn_full_log_qavg_cp, lgbmq_full_log_qavg_cp]   # the roadmap's question: CNN vs LightGBM
+  - [cnn_full_log_qavg_cp, lgbm_full_log]            # vs the best point model

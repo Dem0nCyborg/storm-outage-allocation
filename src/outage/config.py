@@ -214,6 +214,7 @@ class EvaluationCfg(_Strict):
     comparisons: list[tuple[str, str]]
     robustness: list[RobustnessVariantCfg] = Field(default_factory=list)
     crps_comparisons: list[tuple[str, str]] = Field(default_factory=list)
+    cnn_comparisons: list[tuple[str, str]] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _unique_variants(self) -> EvaluationCfg:
@@ -327,6 +328,89 @@ class LgbmQuantileCfg(_Strict):
 @lru_cache
 def load_lgbm_quantile() -> LgbmQuantileCfg:
     return LgbmQuantileCfg(**_read("models/lgbm_quantile.yaml"))
+
+
+# ---------------- grids.yaml (Phase 3 CNN) ----------------
+class Era5Cfg(_Strict):
+    dataset: str
+    variables: dict[str, str] = Field(min_length=1)  # CDS request name -> netCDF short name
+    area: tuple[float, float, float, float]  # north, west, south, east
+    resolution: float = Field(gt=0)
+    pre_hours: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _area_ok(self) -> Era5Cfg:
+        n, w, s, e = self.area
+        if not (n > s and e > w):
+            raise ValueError(f"area must be [north, west, south, east], got {self.area}")
+        for v in self.area:
+            if abs(v / self.resolution - round(v / self.resolution)) > 1e-9:
+                raise ValueError(f"area edge {v} is not on the {self.resolution} deg grid")
+        if len(set(self.variables.values())) != len(self.variables):
+            raise ValueError("two ERA5 variables share a short name")
+        return self
+
+
+class PatchCfg(_Strict):
+    size: int = Field(ge=1)
+
+    @field_validator("size")
+    @classmethod
+    def _odd(cls, v: int) -> int:
+        if v % 2 == 0:
+            raise ValueError("patch size must be odd, so the county sits in the centre cell")
+        return v
+
+
+class GridsCfg(_Strict):
+    era5: Era5Cfg
+    patch: PatchCfg
+
+
+@lru_cache
+def load_grids() -> GridsCfg:
+    return GridsCfg(**_read("grids.yaml"))
+
+
+# ---------------- models/cnn.yaml ----------------
+class CnnNetworkCfg(_Strict):
+    conv_channels: list[int] = Field(min_length=1)
+    hidden: list[int] = Field(min_length=1)
+    dropout: float = Field(ge=0, lt=1)
+
+
+class CnnTrainCfg(_Strict):
+    batch_size: int = Field(gt=0)
+    learning_rate: float = Field(gt=0)
+    weight_decay: float = Field(ge=0)
+    max_epochs: int = Field(gt=0)
+    patience: int = Field(gt=0)
+    device: Literal["cpu", "mps", "cuda", "auto"] = "cpu"
+
+
+class CnnCfg(_Strict):
+    target: str
+    feature_set: str
+    log_eps: float = Field(gt=0)
+    variants: list[Literal["cnn", "mlp"]] = Field(min_length=1)
+    seeds: list[int] = Field(min_length=1)
+    network: CnnNetworkCfg
+    train: CnnTrainCfg
+    log1p_channels: list[str] = Field(default_factory=list)
+    log1p_min_skew: float = 2.0
+    conformal: ConformalCfg | None = None
+
+    @model_validator(mode="after")
+    def _unique(self) -> CnnCfg:
+        for name, xs in (("variants", self.variants), ("seeds", self.seeds)):
+            if len(set(xs)) != len(xs):
+                raise ValueError(f"duplicate {name}: {xs}")
+        return self
+
+
+@lru_cache
+def load_cnn() -> CnnCfg:
+    return CnnCfg(**_read("models/cnn.yaml"))
 
 
 @lru_cache
