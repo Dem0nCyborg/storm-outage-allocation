@@ -12,6 +12,28 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-27 — Phase 3 one-time 2024 test (`evaluation/final_test_dist.py`, `make final-dist`)
+Same protocol as the Phase 2 test: decided before 2024 is looked at, run once.
+- **Forecasts tested:** `lgbmq_full_log_qavg_cp` (carried forward), `cnn_full_log_qavg_cp`,
+  `mlp_full_log_qavg_cp`, their uncorrected `_qavg` versions, and `climatology_dist`; point
+  models from the Phase 2 test (CRPS = |error|). Comparisons in
+  `evaluation.yaml: final_dist_comparisons`, also rerun on 2023 so each verdict has its
+  validation counterpart.
+- **Frozen from 2023:** LightGBM tree size (Phase 2) and per seed / level the boosting rounds
+  early stopping found (new file `quantile_rounds_val.parquet`); CNN / MLP epochs per seed; the
+  conformal scale of each model. Every frozen file's config hash must match the current config.
+- **Refitted on 2019-2023:** the models (5 seeds each, no early stopping: rounds / epochs as
+  frozen), the conformal shifts (now leave-one-year-out over the five years), and climatology.
+- **Out-of-range check** extended to the ten weather-patch channels (centre cell).
+- LightGBM and the CNN are fitted in separate subprocesses (the macOS OpenMP crash, above);
+  the scoring process loads neither.
+- Adding `final_dist_comparisons` changed the evaluation config, so `make quantile` and
+  `make cnn` are rerun first (both deterministic) to restamp their files.
+- Before the official run, the code was rehearsed end to end in the development workspace:
+  the LightGBM part on the real 2024 rows, the CNN part on random stand-in patches (the real
+  ones exist only on the run machine). Nothing was changed after the rehearsal; the reported
+  numbers are those of the official run with the real patches.
+
 ## 2026-11-21 — Phase 3 step 6: CNN over ERA5 weather grids (`data/download_era5.py`, `features/grids.py`, `models/cnn.py`)
 **Data source: ERA5 hourly single levels (Copernicus CDS), not Open-Meteo.** Open-Meteo's free
 tier counts each grid point of a multi-location request as one call (10,000 a day), so 9x9
@@ -54,6 +76,11 @@ inputs log1p first; missing tabular values get the training median plus an indic
 - **Control: `mlp_full_log`**, the same network without the patch. cnn vs mlp isolates what the
   grid adds; mlp vs LightGBM separates "neural network" from "weather grid".
 - Comparisons (storm bootstrap) in `evaluation.yaml: cnn_comparisons`.
+- **FIX: the first real run segfaulted on macOS** (`make: *** [cnn] Error 139`). The CNN process
+  imported LightGBM and scikit-learn (through `models/quantile.py` and `evaluation/splits.py`),
+  and on macOS each ships its own OpenMP runtime next to PyTorch's; on Linux all three share one,
+  so the tests never saw it. Both are now imported only inside the functions that use them; a
+  test checks that the CNN's imports load neither, and `cnn.main` refuses to start if they are.
 Alternative considered: a larger patch or a pretrained backbone. Not with 12,707 training rows from
 1,039 storms (rows of one storm share most of their patch).
 

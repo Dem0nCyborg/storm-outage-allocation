@@ -30,16 +30,17 @@ models, their corrections and climatology_dist), quantile_ensemble_predictions_v
 same for the ensembles; float32 to stay under the 2 MB commit limit),
 quantile_calibration_val.parquet (coverage per level), quantile_coverage_ci_val.parquet (storm
 bootstrap intervals for the headline coverages), crps_bootstrap_val.parquet,
-conformal_shifts_val.parquet and conformal_scale_choice_val.parquet; to models/lgbm_quantile/:
+conformal_shifts_val.parquet, conformal_scale_choice_val.parquet and quantile_rounds_val.parquet
+(rounds early stopping chose per model / seed / level, frozen for the 2024 test); to
+models/lgbm_quantile/:
 the boosters and oof_train.parquet (out-of-fold training quantiles, for the Phase 4 copula).
 """
 
 from __future__ import annotations
 
 import time
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
@@ -49,6 +50,11 @@ from outage.evaluation import calibration as cal
 from outage.evaluation import conformal as cp
 from outage.evaluation.crps import crps_quantiles, crps_sample_groups
 from outage.models.lgbm_point import Transform
+
+# lightgbm is imported where it is used, not here: the CNN process (models/cnn.py) imports this
+# module, and on macOS LightGBM's and PyTorch's OpenMP libraries in one process segfault.
+if TYPE_CHECKING:
+    import lightgbm as lgb
 
 CP_SUFFIX = "_cp"
 ENSEMBLE_SUFFIX = {"qavg": "_qavg", "mixture": "_mix"}
@@ -84,6 +90,8 @@ def tree_settings() -> pd.DataFrame:
 
 
 def make_model(cfg: LgbmQuantileCfg, params: dict, tau: float, seed: int) -> lgb.LGBMRegressor:
+    import lightgbm as lgb
+
     return lgb.LGBMRegressor(
         objective="quantile",
         alpha=tau,
@@ -99,6 +107,8 @@ def make_model(cfg: LgbmQuantileCfg, params: dict, tau: float, seed: int) -> lgb
 
 def fit_quantiles(X_tr, z_tr, X_va, z_va, cfg: LgbmQuantileCfg, params: dict, seed: int) -> dict:
     """One early-stopped model per level: {tau: model}."""
+    import lightgbm as lgb
+
     models = {}
     for tau in cfg.quantiles:
         m = make_model(cfg, params, tau, seed)
@@ -442,6 +452,11 @@ def main() -> None:
             m / "conformal_scale_choice_val.parquet", index=False
         )
         res.oof.assign(config_hash=h).to_parquet(out / "oof_train.parquet", index=False)
+    rounds = pd.DataFrame(
+        [{"feature_set": f, "transform": k, "seed": sd, "tau": tau, "rounds": mod.best_iteration_}
+         for (f, k, sd), ms in models.items() for tau, mod in ms.items()]
+    )  # fmt: skip
+    rounds.assign(config_hash=h).to_parquet(m / "quantile_rounds_val.parquet", index=False)
     for (fs_name, kind, seed), ms in models.items():
         for tau, mod in ms.items():
             mod.booster_.save_model(

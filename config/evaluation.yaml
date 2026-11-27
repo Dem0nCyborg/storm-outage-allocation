@@ -55,3 +55,16 @@ cnn_comparisons:
   - [mlp_full_log_qavg_cp, lgbmq_full_log_qavg_cp]   # neural network vs trees, same inputs
   - [cnn_full_log_qavg_cp, lgbmq_full_log_qavg_cp]   # the roadmap's question: CNN vs LightGBM
   - [cnn_full_log_qavg_cp, lgbm_full_log]            # vs the best point model
+
+# The one-time 2024 test of the Phase 3 forecasts (evaluation/final_test_dist.py), model MINUS
+# reference on mean CRPS. Fixed before 2024 is looked at; each pair is also rerun on 2023 so
+# every verdict sits next to its validation counterpart.
+final_dist_comparisons:
+  - [lgbmq_full_log_qavg_cp, lgbm_full_log]          # roadmap exit: distribution beats point
+  - [lgbmq_full_log_qavg_cp, lgbm_full_raw]
+  - [lgbmq_full_log_qavg_cp, climatology_dist]       # beats each county's own storm history?
+  - [lgbmq_full_log_qavg_cp, lgbmq_full_log_qavg]    # does the conformal correction hold up?
+  - [cnn_full_log_qavg_cp, mlp_full_log_qavg_cp]     # what the weather grid adds
+  - [mlp_full_log_qavg_cp, lgbmq_full_log_qavg_cp]   # neural network vs trees, same inputs
+  - [cnn_full_log_qavg_cp, lgbmq_full_log_qavg_cp]   # CNN vs LightGBM
+  - [cnn_full_log_qavg_cp, lgbm_full_log]

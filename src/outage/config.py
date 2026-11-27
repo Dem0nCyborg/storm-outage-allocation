@@ -215,6 +215,7 @@ class EvaluationCfg(_Strict):
     robustness: list[RobustnessVariantCfg] = Field(default_factory=list)
     crps_comparisons: list[tuple[str, str]] = Field(default_factory=list)
     cnn_comparisons: list[tuple[str, str]] = Field(default_factory=list)
+    final_dist_comparisons: list[tuple[str, str]] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _unique_variants(self) -> EvaluationCfg:

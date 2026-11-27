@@ -28,6 +28,7 @@ cnn_conformal_shifts_val.parquet; weights and out-of-fold quantiles to models/cn
 from __future__ import annotations
 
 import copy
+import sys
 import time
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -243,6 +244,22 @@ def predict(model, d: Data, tf: Transform, batch: int = 4096) -> np.ndarray:
     return np.sort(tf.inverse(np.concatenate(out)), axis=1)
 
 
+def oof_net(variant, X: pd.DataFrame, G, z, folds, channels, taus, tf: Transform, cfg: CnnCfg,
+            seed: int, epochs: int) -> np.ndarray:  # fmt: skip
+    """Out-of-fold quantiles (n, k): per fold, a network fitted on the other folds for `epochs`
+    epochs (inputs standardized on those rows), predicting the fold's rows."""
+    use_grid = variant == "cnn"
+    folds = np.asarray(folds)
+    out = np.empty((len(z), len(taus)))
+    for f in np.unique(folds):
+        te = folds == f
+        fp = fit_prep(X[~te], G[~te] if use_grid else None, channels, cfg)
+        tr_d = Data(fp.grid(G[~te]) if use_grid else None, fp.tab(X[~te]), z[~te])
+        fm, _, _ = fit_net(variant, tr_d, None, taus, cfg, seed, epochs=epochs)
+        out[te] = predict(fm, Data(fp.grid(G[te]) if use_grid else None, fp.tab(X[te]), z[te]), tf)
+    return out
+
+
 # --------------------------------------------------------------------------- the experiment
 class CnnRun(NamedTuple):
     summary: pd.DataFrame
@@ -299,14 +316,8 @@ def run(panel: pd.DataFrame, grids: dict, cfg: CnnCfg | None = None, verbose: bo
             models[(variant, seed)] = m
             Qs.append(predict(m, d_va, tf))
             epoch_rows.append({"model": name, "seed": seed, "epochs": ep, "val_loss": vloss})
-            Qo = np.empty((len(train), len(taus)))
-            for f in np.unique(folds):  # leave one training year out, same number of epochs
-                te = folds == f
-                fp = fit_prep(Xt_tr[~te], G_tr[~te] if use_grid else None, channels, cfg)
-                fm, _, _ = fit_net(variant, data(fp, Xt_tr[~te], G_tr[~te], z_tr[~te], use_grid),
-                                   None, taus, cfg, seed, epochs=ep)  # fmt: skip
-                Qo[te] = predict(fm, data(fp, Xt_tr[te], G_tr[te], z_tr[te], use_grid), tf)
-            Qo_s.append(Qo)
+            Qo_s.append(oof_net(variant, Xt_tr, G_tr, z_tr, folds, channels, taus, tf, cfg,
+                                seed, ep))  # fmt: skip
             if verbose:
                 print(f"  {name} seed {seed}: {ep} epochs, 2023 loss {vloss:.4f} "
                       f"({time.perf_counter() - t0:.0f}s)", flush=True)  # fmt: skip
@@ -379,6 +390,9 @@ def main() -> None:
     from outage.evaluation.bootstrap import bootstrap_losses
     from outage.features import grids as gr
 
+    clash = [m for m in ("lightgbm", "sklearn") if m in sys.modules]
+    if clash:  # their OpenMP libraries next to PyTorch's segfault on macOS
+        raise RuntimeError(f"{clash} imported in the CNN process; keep those imports lazy")
     cfg, ecfg = load_cnn(), load_evaluation()
     taus = list(load_lgbm_quantile().quantiles)
     panel = pd.read_parquet(paths.PANEL)

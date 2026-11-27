@@ -21,12 +21,17 @@ from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
 from outage.config import LgbmPointCfg, load_lgbm_point
+
+# lightgbm is imported where it is used, not here: the CNN process (models/cnn.py) imports this
+# module, and on macOS LightGBM's and PyTorch's OpenMP libraries in one process segfault.
+if TYPE_CHECKING:
+    import lightgbm as lgb
 
 
 # --------------------------------------------------------------------------- target transform
@@ -59,6 +64,8 @@ def grid_points(cfg: LgbmPointCfg) -> list[dict]:
 
 
 def make_model(cfg: LgbmPointCfg, params: dict) -> lgb.LGBMRegressor:
+    import lightgbm as lgb
+
     return lgb.LGBMRegressor(
         objective="regression",
         n_estimators=cfg.max_rounds,
@@ -81,6 +88,8 @@ def fit_one(
 ) -> tuple[lgb.LGBMRegressor, float]:
     """Fit on transformed targets with early stopping on the validation block.
     Returns the model and its best validation loss (L2, transformed scale)."""
+    import lightgbm as lgb
+
     model = make_model(cfg, params)
     model.fit(
         X_tr,

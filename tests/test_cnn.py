@@ -234,3 +234,18 @@ def test_reference_losses_read_the_lightgbm_files(tmp_path, monkeypatch, result)
     shuffled.to_parquet(tmp_path / "quantile_ensemble_predictions_val.parquet")
     with pytest.raises(RuntimeError, match="line up"):
         cnn.reference_losses(pr, taus, "peak_frac")
+
+
+def test_cnn_process_loads_neither_lightgbm_nor_sklearn():
+    """On macOS, LightGBM's and scikit-learn's OpenMP libraries next to PyTorch's crash the CNN
+    run with a segfault, so nothing the CNN imports may pull them in."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, outage.models.cnn, outage.evaluation.bootstrap, outage.evaluation.calibration,"
+        " outage.features.grids, outage.features.tabular, outage.evaluation.splits;"
+        "print(sorted(m for m in ('lightgbm', 'sklearn') if m in sys.modules))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"

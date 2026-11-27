@@ -36,6 +36,8 @@ LABELS = {
     "lgbmq_full_log_cp": "Quantile LightGBM, 1 seed + conformal",
     "lgbmq_full_log": "Quantile LightGBM, uncorrected",
     "climatology_dist": "County storm history",
+    "cnn_full_log_qavg_cp": "CNN on weather patches, 5 seeds + conformal",
+    "mlp_full_log_qavg_cp": "Same network without patches, 5 seeds + conformal",
 }
 # Categorical slots 1-3 of the reference palette (validated all-pairs, light mode), each with
 # its own marker so identity never rests on color alone.
@@ -46,6 +48,8 @@ SHORT = {
     "lgbmq_full_log_cp": "1 seed + conformal",
     "lgbmq_full_log": "uncorrected",
     "climatology_dist": "county history",
+    "cnn_full_log_qavg_cp": "CNN + conformal",
+    "mlp_full_log_qavg_cp": "no-patch network",
 }
 
 

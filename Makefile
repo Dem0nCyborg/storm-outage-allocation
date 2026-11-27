@@ -1,4 +1,4 @@
-.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan era5 era5-plan grids train quantile cnn eval figures all app
+.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan era5 era5-plan grids train quantile cnn final-dist eval figures all app
 
 PY := uv run python
 
@@ -60,6 +60,9 @@ quantile:         ## Phase 3 alone: quantile models, ensembles, conformal correc
 
 cnn:              ## Phase 3 CNN on weather patches vs the same network without them (after `make grids` and `make quantile`; ~30-60 min)
 	$(PY) -m outage.models.cnn
+
+final-dist:       ## ONE-TIME 2024 test of the Phase 3 forecasts (after `make quantile` and `make cnn`; ~15 min)
+	$(PY) -m outage.evaluation.final_test_dist $(ARGS)
 
 eval:             ## storm bootstrap + robustness reruns on 2023 (`make eval ARGS=--quick` skips robustness)
 	$(PY) scripts/run_experiment.py $(ARGS)
