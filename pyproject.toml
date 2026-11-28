@@ -29,7 +29,12 @@ dependencies = [
   "requests",
   "tqdm",
   "streamlit",
-  # torch is added in Phase 3 (see README) so the base env stays light.
+  # Phase 3 CNN: ERA5 weather grids from Copernicus, read with xarray, model in PyTorch.
+  "cdsapi>=0.7.2",
+  "xarray>=2026.9.0",
+  "h5netcdf>=1.8.3",
+  "torch>=2.15.0",
+  "h5py>=3.16.0",
 ]
 
 [dependency-groups]

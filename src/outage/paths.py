@@ -28,6 +28,7 @@ EAGLEI_COVERAGE_2023_CSV = EAGLEI_RAW / "coverage_by_year_2023release.csv"
 COUNTIES_STUDY = GEO_RAW / "counties_study.parquet"
 TIGER_COUNTY_SHP = GEO_RAW / "tl_2023_us_county" / "tl_2023_us_county.shp"
 WEATHER_CACHE_DIR = WEATHER_RAW / "open_meteo"  # one parquet per county
+ERA5_DIR = RAW_DIR / "era5"  # ERA5 grid (Phase 3 CNN): one or more netCDF files per month
 
 # Interim (rebuilt, derived)
 ADJACENCY = INTERIM_DIR / "county_adjacency.parquet"
@@ -44,6 +45,7 @@ WEATHER_HOURLY = INTERIM_DIR / "weather_hourly.parquet"
 # Processed
 PANEL = PROCESSED_DIR / "panel.parquet"
 EXCLUSIONS = PROCESSED_DIR / "exclusions.csv"
+GRIDS = PROCESSED_DIR / "grids.npz"  # 9x9 ERA5 weather patch per panel row (Phase 3 CNN)
 
 _ALL_DIRS = [
     EAGLEI_RAW,
@@ -51,6 +53,7 @@ _ALL_DIRS = [
     NOAA_RAW,
     WEATHER_RAW,
     WEATHER_CACHE_DIR,
+    ERA5_DIR,
     GEO_RAW,
     INTERIM_DIR,
     GRID_DIR,

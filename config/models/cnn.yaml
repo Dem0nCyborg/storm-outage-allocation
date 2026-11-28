@@ -1,0 +1,35 @@
+# CNN over ERA5 weather grids (Phase 3, roadmap 3.3). Log any change in docs/decisions.md.
+#
+# Two networks, trained the same way, so the comparison separates two questions:
+#   cnn  the roadmap's architecture: the 9x9 weather patch (config/grids.yaml) through two conv
+#        layers, joined with the tabular features
+#   mlp  the same network without the patch (tabular features only)
+# cnn vs mlp = what the weather grid adds; mlp vs LightGBM = neural network vs trees on the same
+# inputs. Both predict the same 8 quantiles of log(peak_frac + eps) as lgbmq_full_log.
+
+target: peak_frac
+feature_set: full                # the same tabular inputs as lgbmq_full_log
+log_eps: 1.0e-4
+variants: [cnn, mlp]
+seeds: [535, 536, 537, 538, 539] # as the LightGBM ensemble; the first seed alone is the single model
+
+network:
+  conv_channels: [32, 64]        # Conv2d(C, 32, 3) -> BN -> ReLU -> Conv2d(32, 64, 3) -> BN -> ReLU
+  hidden: [128, 64]              # MLP(64 + D -> 128 -> 64), then one output per quantile level
+  dropout: 0.1
+
+train:
+  batch_size: 256
+  learning_rate: 1.0e-3
+  weight_decay: 1.0e-4
+  max_epochs: 300
+  patience: 25                   # early stopping on 2023 pinball loss, as LightGBM stops on 2023
+  device: cpu                    # the network is small; cpu keeps runs reproducible
+
+# Skewed, non-negative inputs go through log1p before standardizing (train-block statistics).
+log1p_channels: [total_precip_mm, max_precip_1h_mm, total_snow_mm, freezing_precip_mm,
+                 pre_precip_72h_mm]
+log1p_min_skew: 2.0              # tabular columns >= 0 with skewness above this get log1p too
+
+conformal:                       # the same correction as the LightGBM models
+  scales: [raw, log]

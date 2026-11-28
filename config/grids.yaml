@@ -1,0 +1,28 @@
+# Weather grids for the Phase 3 CNN (roadmap 3.3). Log any change in docs/decisions.md.
+#
+# Source: ERA5 hourly reanalysis on single levels, from the Copernicus Climate Data Store
+# (`make era5`, credentials in ~/.cdsapirc). The roadmap names Open-Meteo, but a grid around every
+# county is ~1,550 points; Open-Meteo's free tier (10,000 calls/day, every location counts as a
+# call) would need well over a week. ERA5 is the reanalysis behind Open-Meteo's archive and comes
+# natively on the 0.25 degree grid the roadmap asks for.
+
+era5:
+  dataset: reanalysis-era5-single-levels
+  variables:            # CDS request name -> short name in the netCDF files
+    10m_wind_gust_since_previous_post_processing: fg10    # max gust in the previous hour, m/s
+    10m_u_component_of_wind: u10                          # m/s
+    10m_v_component_of_wind: v10                          # m/s
+    total_precipitation: tp                               # m, accumulated over the previous hour
+    snowfall: sf                                          # m water equivalent, previous hour
+    2m_temperature: t2m                                   # K
+    mean_sea_level_pressure: msl                          # Pa (sea level: comparable across terrain)
+  # [north, west, south, east]: every study county's 9x9 patch plus a margin (counties span
+  # 39.07-44.73 N, 80.34-72.77 W; a patch reaches 1.0 deg + half a cell beyond its centre).
+  area: [46.25, -81.75, 37.5, -71.25]
+  resolution: 0.25
+  pre_hours: 72         # fetched before each issue time (the pre-storm precipitation channel)
+
+patch:
+  size: 9               # 9 x 9 points at 0.25 deg, about 220 km north-south (roadmap 3.3)
+  # The forecast window is the fc_* features' window: [issue_time, last event + post_event_hours],
+  # post_event_hours from config/targets.yaml, so grid and tabular weather cover the same hours.

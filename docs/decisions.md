@@ -12,6 +12,281 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-27 — Phase 3 one-time 2024 test (`evaluation/final_test_dist.py`, `make final-dist`)
+Same protocol as the Phase 2 test: decided before 2024 is looked at, run once.
+- **Forecasts tested:** `lgbmq_full_log_qavg_cp` (carried forward), `cnn_full_log_qavg_cp`,
+  `mlp_full_log_qavg_cp`, their uncorrected `_qavg` versions, and `climatology_dist`; point
+  models from the Phase 2 test (CRPS = |error|). Comparisons in
+  `evaluation.yaml: final_dist_comparisons`, also rerun on 2023 so each verdict has its
+  validation counterpart.
+- **Frozen from 2023:** LightGBM tree size (Phase 2) and per seed / level the boosting rounds
+  early stopping found (new file `quantile_rounds_val.parquet`); CNN / MLP epochs per seed; the
+  conformal scale of each model. Every frozen file's config hash must match the current config.
+- **Refitted on 2019-2023:** the models (5 seeds each, no early stopping: rounds / epochs as
+  frozen), the conformal shifts (now leave-one-year-out over the five years), and climatology.
+- **Out-of-range check** extended to the ten weather-patch channels (centre cell).
+- LightGBM and the CNN are fitted in separate subprocesses (the macOS OpenMP crash, above);
+  the scoring process loads neither.
+- Adding `final_dist_comparisons` changed the evaluation config, so `make quantile` and
+  `make cnn` are rerun first (both deterministic) to restamp their files.
+- Before the official run, the code was rehearsed end to end in the development workspace:
+  the LightGBM part on the real 2024 rows, the CNN part on random stand-in patches (the real
+  ones exist only on the run machine). Nothing was changed after the rehearsal; the reported
+  numbers are those of the official run with the real patches.
+
+## 2026-11-21 — Phase 3 step 6: CNN over ERA5 weather grids (`data/download_era5.py`, `features/grids.py`, `models/cnn.py`)
+**Data source: ERA5 hourly single levels (Copernicus CDS), not Open-Meteo.** Open-Meteo's free
+tier counts each grid point of a multi-location request as one call (10,000 a day), so 9x9
+patches for every storm would take weeks. ERA5 is the reanalysis Open-Meteo itself serves for
+history. Only the days a storm window touches are fetched: 1,520 days in
+71 months, area 37.5-46.25N, 81.75-71.25W at 0.25 deg. Seven fields: 10 m gust (`fg10`; the CDS
+long name is "10m wind gust since previous post-processing", not `i10fg`), u10, v10, total
+precipitation, snowfall, 2 m temperature, mean sea-level pressure.
+- **Request size: a year per request, not a month.** The CDS queue is the bottleneck, not the
+  transfer: on 2026-11-21 one-month requests sat in the queue for hours (the CDS was reported at
+  ~7,600 queued requests that month), so 71 monthly requests would have taken days. A request is
+  a month x day grid, so a year request fetches each needed month for the union of needed days
+  (~30% extra days; 7 requests in all) and the files are cut back into one set per month.
+  Requests Copernicus rejects as too large are halved (months, then days, then variables).
+- CDS queues at most 2 requests per user per dataset; a third is rejected ("Maximum number queued
+  requests"). The downloader keeps two in flight and waits (up to 3 h) on that rejection instead
+  of failing. Resumable through a manifest; a file that fails its checks stops the run instead of
+  being retried.
+- netCDF arrives as a zip of three files split by step type (instant / accumulated / max); each
+  is checked for variables, grid and hours before it counts.
+
+**Patches.** For each storm-county row: a 9x9 cell patch (2.25 deg) centred on the cell nearest
+the county centroid, over exactly the tabular `fc_` window (issue time to last event + 6 h), plus
+72 h before the issue time for antecedent precipitation. Ten channels: max gust, max sustained
+wind (kt), total and max-1h precipitation, snowfall, freezing precipitation (precip minus snow
+where 2 m temperature <= 0 C), min temperature, pressure drop, min pressure, 72 h prior
+precipitation. A row missing any hour gets NaN and the CNN refuses to train on it.
+- Checked against the tabular weather (Open-Meteo point series) on the 238 rows of the first
+  two months, centre cell vs county feature: correlation 0.88 for gust (mean 34.6 vs 36.7 kt),
+  0.81 wind, 0.95 total precip, 0.79 max 1 h precip, 0.99 min temperature and pressure drop,
+  0.96 prior precip, 0.60 freezing precip (a threshold quantity; expected to agree least).
+
+**Network** (roadmap 3.3): Conv(10->32, 3x3)-BN-ReLU-Conv(32->64, 3x3)-BN-ReLU-global average
+pool, joined with the 35 tabular `full` features, MLP 128-64, 8 quantile outputs made
+non-crossing by construction (base plus cumulative softplus steps). Pinball loss on
+log(peak_frac + 1e-4), AdamW, early stopping on 2023 (patience 25), 5 seeds averaged, and the
+Phase 3 conformal correction from leave-one-training-year-out predictions (each fold refitted
+for the epochs its seed chose). Inputs standardized on training rows only; skewed non-negative
+inputs log1p first; missing tabular values get the training median plus an indicator.
+- **Control: `mlp_full_log`**, the same network without the patch. cnn vs mlp isolates what the
+  grid adds; mlp vs LightGBM separates "neural network" from "weather grid".
+- Comparisons (storm bootstrap) in `evaluation.yaml: cnn_comparisons`.
+- **FIX: the first real run segfaulted on macOS** (`make: *** [cnn] Error 139`). The CNN process
+  imported LightGBM and scikit-learn (through `models/quantile.py` and `evaluation/splits.py`),
+  and on macOS each ships its own OpenMP runtime next to PyTorch's; on Linux all three share one,
+  so the tests never saw it. Both are now imported only inside the functions that use them; a
+  test checks that the CNN's imports load neither, and `cnn.main` refuses to start if they are.
+  The test suite had the same problem once the CNN tests existed (pytest loads every test in
+  one process): the PyTorch tests now live in `tests/torch/` and `make test` runs them in a
+  second process; `tests/conftest.py` stops a run that has both libraries loaded.
+Alternative considered: a larger patch or a pretrained backbone. Not with 12,707 training rows from
+1,039 storms (rows of one storm share most of their patch).
+
+## 2026-11-16 — Phase 3 step 5: `make` wiring
+- `make train` → `scripts/train_all.py`: baselines → LightGBM point grid → **quantile step**
+  (quantile models, 5-seed ensembles, conformal correction, CRPS and coverage bootstrap). The
+  quantile step reads the point models' tree sizes and predictions, so it runs last. ~11 min
+  in all; `make train ARGS=--quick` stops after Phase 2 (~1 min).
+- `make quantile` runs the Phase 3 step alone (after a `make train ARGS=--quick`).
+- The CRPS bootstrap stays inside the quantile step rather than moving to `make eval`: it needs
+  the per-row losses of every forecast, which the step already holds; `make eval` keeps the
+  Phase 2 point-metric bootstrap and robustness reruns.
+- `make figures` now ends with the calibration plot; `make all` = train → eval → figures covers
+  Phases 2 and 3.
+- Fixed a test leak: `test_figure_steps` replaced every figure step with a recorder except the
+  new calibration step, so `make test` was quietly re-drawing `calibration_val.png` from the real
+  results. All steps are now recorded, and `test_train_steps` covers the quantile step and
+  `--quick`.
+- Checked: a full `make train` from the committed state reproduces every file in
+  `results/metrics/`.
+- `tests/test_phase1_data.py` now skips when the 15-minute grid is missing, not only when
+  `panel.parquet` is: a clone with just the panel (no raw data) failed 4 grid tests instead of
+  skipping them. Found while rebuilding the project from GitHub + the panel on 2026-11-19.
+
+## 2026-11-16 — Phase 3 step 4: calibration plot (`viz/calibration.py`; roadmap exit item)
+- **Figure:** `results/figures/calibration_val.png` (numbers in
+  `results/metrics/calibration_curve_val.parquet`; in `make figures`). Left: reliability diagram
+  (quantile level vs. share of 2023 storm-counties at or below that quantile). Right: the gap
+  (share − level) in pp per level, with storm-bootstrap 95% intervals
+  (`calibration.level_coverage_bootstrap`, 2000 resamples). The right panel is the one to read:
+  gaps of 2–3 pp are invisible on a 0–1 axis.
+- **Forecasts shown:** the model carried forward (`lgbmq_full_log_qavg_cp`), the uncorrected
+  single model (`lgbmq_full_log`), county storm history (`climatology_dist`). Any ≤3 can be
+  plotted with `--models`; `--split test` is ready for the one-time 2024 run.
+- **Deviation, quantified** (mean |gap| over the 8 levels; per-level gaps in pp):
+
+  | level | 5% | 10% | 25% | 50% | 75% | 90% | 95% | 99% | mean \|gap\| |
+  |---|---|---|---|---|---|---|---|---|---|
+  | uncorrected | +2.5 | +2.0 | +0.8 | −3.3 | −3.5 | −3.4 | −2.5 | −0.7 | 2.3 |
+  | **5 seeds + conformal** | −0.2 | −0.9 | −1.3 | −0.5 | −0.3 | −0.6 | 0.0 | +0.3 | **0.5** |
+  | county history | +2.4 | +1.4 | +0.7 | −0.7 | −0.9 | −1.0 | −1.0 | −1.2 | 1.2 |
+
+  - Uncorrected: lower quantiles too high and upper ones too low, i.e. too narrow, and shifted
+    low in the middle (the model under-calls intensity). Gaps clear of sampling noise at 5, 10,
+    90 and 95%.
+  - Corrected ensemble: no level's gap is distinguishable from zero; largest −1.3 pp (at 25%).
+  - County history: too high at 5% (clear), otherwise within noise.
+- **Per-level intervals are wide** (often ±3–4 pp around the middle levels): with 230 storms and
+  outcomes shared within a storm, one level alone rarely settles calibration. The interval-
+  coverage tests in step 2 (pooled over both tails) are the stronger evidence; the plot shows
+  where the miscalibration is.
+- Colors: categorical slots 1–3 of the reference palette, validated for all pairs (CVD ΔE ≥ 9.2);
+  aqua is under 3:1 contrast on the surface, so every series also has its own marker and a
+  direct label.
+
+## 2026-11-09 — Phase 3 step 3: deep ensemble (`models/quantile.py`, `combine_seeds`)
+- **What:** 5 seeds (535–539) of every quantile model. Each seed is a complete model: its own
+  bagging and feature-fraction draws (LightGBM `random_state`), its own early stopping on 2023.
+  The first seed alone stays `lgbmq_<set>_<kind>`, so every earlier result is unchanged.
+- **Two ways to combine the seeds, both kept and compared:**
+  - `_qavg` — average the seeds' quantiles level by level (Vincentization): one smoothed
+    distribution; it hides disagreement between seeds rather than adding it.
+  - `_mix` — the equal-weight mixture of the seeds' distributions: each seed's piecewise-linear
+    quantile function at 200 evenly spaced levels, pooled, read back at the 8 levels. This is the
+    version that adds seed disagreement as spread, as the roadmap intends.
+  - Both are then conformally corrected (`_qavg_cp`, `_mix_cp`) from their own out-of-fold
+    ensembles: every seed refitted leave-one-year-out and combined the same way.
+- **2023 validation results** (CRPS, pp; storm bootstrap 95%):
+
+  | model | CRPS | CRPS top decile | 80% covers | 90% covers | below q99 | 80% width | seed SD of median |
+  |---|---|---|---|---|---|---|---|
+  | full log, 1 seed, corrected | 1.458 | 8.82 | 80.2% | 91.3% | 99.4% | 4.27 | |
+  | **full log, 5-seed average, corrected** | **1.456** | **8.80** | 80.5% | 90.6% | 99.3% | 4.31 | 0.058 |
+  | full log, 5-seed mixture, corrected | 1.457 | 8.81 | 80.2% | 90.8% | 99.3% | 4.34 | 0.058 |
+  | full raw, 1 seed, corrected | 1.470 | 8.86 | 80.4% | 91.4% | 99.2% | 4.27 | |
+  | full raw, 5-seed average, corrected | 1.458 | 8.67 | 80.0% | 90.4% | 99.2% | 4.40 | 0.098 |
+  | full raw, 5-seed mixture, corrected | 1.459 | 8.73 | 79.9% | 90.5% | 99.2% | 4.34 | 0.098 |
+
+  - **Five seeds barely beat one.** Full log: CRPS −0.1% (not clear), top decile −0.3% (clear,
+    tiny). Full raw: CRPS −0.8%, top decile −2.2% (both clear): the raw model was the noisier
+    one, and with 5 seeds it catches up with full log.
+  - **Mixture vs. average: no difference in CRPS** (0.0% / +0.1%, not clear); on the top decile
+    the average is slightly better (by 0.2% log / 0.7% raw, clear).
+  - **Why so little:** the seeds hardly disagree. The SD of the median across seeds is 0.06 pp
+    (log) / 0.10 pp (raw), against an 80% interval ~3.7 pp wide, i.e. ~4–7% of the forecast's own
+    spread (normal-equivalent SD = width / 2.56) and well under 1% of its variance. With 80% row
+    and column subsampling as the only randomness, seeds are near-copies, so the mixture adds
+    almost no spread (80% width before correction 3.64 → 3.72 pp) and the conformal step does
+    the widening either way. **For the report:** seed ensembles are a weak estimate of epistemic
+    uncertainty for boosted trees at this sample size; the outcome noise dominates. A bootstrap
+    ensemble (each seed on a storm-resampled training set) would be the stronger test; not done.
+  - All corrected ensembles stay calibrated (every headline coverage consistent with nominal in
+    the storm bootstrap).
+- **Choice carried forward: `lgbmq_full_log_qavg_cp`** (5-seed average, conformally corrected).
+  Against the full raw ensemble it is a tie: CRPS +0.1% for raw (not clear), top decile −1.4%
+  for raw (not clear). Log is kept for the best CRPS (1.456), the lowest calibration error of
+  all full models (0.51 pp vs 0.70) and continuity with the Phase 2 best-MAE line. Against the
+  single seed, the ensemble is a robustness choice (no dependence on one seed's luck), not a
+  performance claim. Phase 4 (copula) reads its out-of-fold quantiles from
+  `models/lgbm_quantile/oof_train.parquet`.
+- **Cost:** the quantile step now refits 5 seeds × 8 levels × (1 + 4 folds) per model: 6 min
+  on 2 cores here (it was ~75 s with one seed).
+- **Files:** ensemble forecasts in `quantile_ensemble_predictions_val.parquet` (float32, 1.8 MB:
+  near the 2 MB commit limit, so nothing more should be added to it); new summary columns
+  `width_80` and `seed_spread` in `quantile_val.parquet`.
+
+## 2026-11-09 — Phase 3 step 2: conformal recalibration (`evaluation/conformal.py`, `models/quantile.py`)
+- **Why:** the quantile models are overconfident (80% interval → 74%), and the storm bootstrap
+  says it is real (80% coverage of lgbmq full log: 74.6% [71.9, 77.0]; the interval excludes 80).
+  It is **not a 2023 effect**: leave-one-year-out predictions on 2019–2022 are just as narrow
+  (73–74% at 80%). Trees fit their quantiles to the storms they were trained on, so new storms
+  land outside more often. A correction learned on the training years should therefore carry over.
+- **Method: split-conformal, one level at a time.** Score = g(y) − g(q_τ); the shift for level τ
+  is the ⌈τ(n+1)⌉-th smallest score; q'_τ = g⁻¹(g(q_τ) + shift), rows re-sorted. Correcting every
+  level (not only one interval, as in CQR) fixes the whole distribution: CRPS, the 50/80/90%
+  intervals and the one-sided 95/99% levels. Guarantee under exchangeability: P(y ≤ q'_τ) ≥ τ
+  (and < τ + 1/(n+1) without ties). Tested on synthetic data (`tests/test_conformal.py`).
+- **Calibration rows = out-of-fold predictions on the training years, leave-one-year-out**
+  (4 folds; the storm issued 2018-12-31 joins 2019). Each fold refits every level with the frozen
+  tree size and the round count its early-stopped model used, so no held-out data is needed and
+  **2023 is never used to fit the shift**: 2023 stays an honest check of the correction.
+  Years, not random storm folds: the narrowness to correct is the one seen on unseen years.
+  Alternative considered: calibrating on half of the 2023 storms. Rejected: it halves the
+  validation set (230 storms) and leaves the correction unchecked on the year it was fitted to.
+- **Scale g:** raw (every county moves by the same fraction of customers) or log(y + 1e-4)
+  (every county moves by the same factor). Chosen per model by leave-one-year-out CRPS on the
+  training years, again without 2023: log for full log, both pre_storm models; raw for full raw
+  (a near tie: 1.5165 vs 1.5168 pp). Shifts on lgbmq full log: q99 × 1.52, q95 × 1.31,
+  q90 × 1.17, q5/q10 × 0.78.
+- **Caveat:** on the training years themselves (out of fold) the correction leaves CRPS flat
+  (full log 1.506 → 1.503; full raw 1.514 → 1.517). Its job is calibration; the CRPS change on
+  2023 below is a small bonus, not a claim.
+- **2023 validation results** (CRPS, pp; storm bootstrap 95%):
+
+  | model | CRPS | CRPS top decile | 80% covers | 90% covers | below q95 | below q99 | cal. error |
+  |---|---|---|---|---|---|---|---|
+  | lgbmq full log | 1.471 | 9.32 | 74.6% | 85.2% | 92.5% | 98.3% | 2.33 |
+  | **lgbmq full log, conformal** | **1.458** | **8.82** | **80.2%** | **91.3%** | **95.3%** | **99.4%** | 0.72 |
+  | lgbmq full raw | 1.470 | 9.06 | 74.2% | 85.0% | 92.3% | 98.6% | 2.13 |
+  | lgbmq full raw, conformal | 1.470 | 8.86 | 80.4% | 91.4% | 95.2% | 99.2% | 0.68 |
+  | climatology_dist | 1.573 | 9.69 | 80.2% | 89.3% | 94.0% | 97.8% | 1.16 |
+
+  - **Calibrated now:** every headline coverage of both corrected full models is consistent with
+    its nominal level in the storm bootstrap (e.g. 80%: 80.2% [77.6, 82.6]); before, the 50/80/
+    90/95% levels were all below nominal. Mean calibration error 2.3 → 0.7 pp.
+  - **No CRPS cost:** conformal vs. uncorrected, CRPS −0.8% (log) / 0.0% (raw), not clear.
+    **Top decile improves clearly:** −5.3% (log) / −2.1% (raw). The upper quantiles move up,
+    which is where the model under-called intensity (Phase 2 handover §9).
+  - **Exit test still passes:** full log conformal vs. the best point model: CRPS −21.6%, top
+    decile −25.4% (both clear).
+  - **New:** vs. county history, the corrected models now win on the largest outages too
+    (top decile −8.9% log / −8.5% raw, clear; CRPS −7.3% / −6.6%, clear). Uncorrected, the top
+    decile difference was not clear.
+  - pre_storm models: same pattern (80% coverage 76% → 82%; CRPS unchanged).
+- **Files:** `conformal_shifts_val.parquet` (shift per model / scale / level),
+  `conformal_scale_choice_val.parquet`, `quantile_coverage_ci_val.parquet` (storm-bootstrap
+  intervals for every headline coverage), corrected forecasts as `<model>_cp` in the existing
+  quantile files. Out-of-fold training quantiles in `models/lgbm_quantile/oof_train.parquet`
+  (git-ignored, 4 MB): Phase 4's copula needs PIT values from forecasts that did not see the
+  storm, which in-sample quantiles would not give. `quantile_predictions_val.parquet` is now
+  1.6 MB, under the 2 MB pre-commit limit; the deep ensemble reuses the same column names.
+- Runtime: the quantile step goes from ~30 s to ~75 s (the out-of-fold refits).
+
+## 2026-11-09 — Phase 3 step 1: CRPS, calibration, quantile LightGBM (`evaluation/crps.py`, `models/quantile.py`)
+- **CRPS** = 2 × ∫ pinball_τ(y, Q(τ)) dτ, in the target's units (percentage points of county
+  customers). A point forecast's CRPS is exactly its absolute error (`tests/test_crps.py`), so the
+  Phase 2 point models enter comparisons with CRPS = MAE. The quantile function is piecewise
+  linear between the forecast levels and flat beyond them (no invented tail mass), integrated on
+  400 points. Checked against the normal distribution's closed form.
+- **Calibration:** one-sided coverage at every level (share of y ≤ Q_τ, ideal τ) and central
+  50/80/90% intervals. **Deviation:** 95/99% central intervals would need the 2.5%/0.5% quantiles,
+  which the roadmap's level list lacks; the one-sided 95/99% coverage (the side crews care about)
+  is reported instead.
+- **Quantile LightGBM:** levels 5, 10, 25, 50, 75, 90, 95, 99%; full / pre_storm × raw / log.
+  Tree size frozen from the Phase 2 point model of the same set and version (not re-tuned 8×);
+  each level early-stops on 2023 with its own pinball loss. Crossing fixed by sorting each row
+  (raw: 10% of rows crossed, log: 3%).
+- **New baseline `climatology_dist`:** each county's training storm peaks as an empirical
+  distribution (state pool below 5 storms). The roadmap only asks to beat the point model; a
+  distribution that can't beat a county's own history isn't worth much.
+- **Loss bootstrap:** `bootstrap_losses` = the same paired storm bootstrap on per-row losses
+  (mean CRPS, and mean CRPS on the true top decile). The point-metric bootstrap was refactored to
+  share the summary code; it reproduces the committed Phase 2 results exactly.
+- **2023 validation results** (CRPS, pp; storm bootstrap 95%):
+
+  | model | CRPS | CRPS top decile | 80% interval covers | below q99 |
+  |---|---|---|---|---|
+  | lgbmq full raw | **1.470** | **9.06** | 74.2% | 98.6% |
+  | lgbmq full log | 1.471 | 9.32 | 74.6% | 98.3% |
+  | lgbmq pre_storm log | 1.547 | 9.72 | 76.0% | 98.8% |
+  | climatology_dist | 1.573 | 9.69 | 80.2% | 97.8% |
+  | lgbm full log (point, CRPS = MAE) | 1.861 | | | |
+  | climatology median (point) | 1.952 | | | |
+
+  - **Roadmap exit criterion met on 2023:** lgbmq full log vs. the best point model (lgbm full
+    log): CRPS −21% (clear), top decile −21% (clear).
+  - vs. county history (`climatology_dist`): −6.5% (clear); top decile −4 to −6% (not clear).
+  - full vs. pre_storm: −5% (clear); the forecast still carries the gain.
+  - climatology as a distribution vs. as a number (median): −19% (clear). A range beats a
+    number even with no model at all.
+  - **Overconfident:** central intervals too narrow (80% → 74%, 90% → 85%; q95 → 92%), while
+    climatology_dist is calibrated (80.2%). Next: conformal correction (roadmap 3.4).
+
 ## 2026-11-02 — Phase 2 one-time test on 2024 (`evaluation/final_test.py`)
 - **Protocol (fixed before looking):** out-of-range check on every feature first (features only);
   then refit on 2019–2023 with the settings chosen on 2023 (num_leaves, min_child_samples and the

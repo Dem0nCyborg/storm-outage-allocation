@@ -62,8 +62,13 @@ def bootstrap(
             for m in METRICS:
                 draws[k][m][b] = res[m]
 
-    lo_q, hi_q = (1 - level) / 2, 1 - (1 - level) / 2
     full = {k: point_metrics(y, v) for k, v in p.items()}
+    return _summarize(full, draws, comparisons, METRICS, level)
+
+
+def _summarize(full: dict, draws: dict, comparisons, metrics, level: float):
+    """Per-model estimates with intervals, and paired differences with verdicts."""
+    lo_q, hi_q = (1 - level) / 2, 1 - (1 - level) / 2
     models = pd.DataFrame(
         [
             {
@@ -73,13 +78,13 @@ def bootstrap(
                 "lo": np.quantile(draws[k][m], lo_q),
                 "hi": np.quantile(draws[k][m], hi_q),
             }
-            for k in p
-            for m in METRICS
+            for k in full
+            for m in metrics
         ]
     )
     diffs = []
     for a, ref in comparisons:
-        for m in METRICS:
+        for m in metrics:
             d = draws[a][m] - draws[ref][m]
             diffs.append(
                 {
@@ -98,6 +103,44 @@ def bootstrap(
         [out["hi"] < 0, out["lo"] > 0], ["model better", "reference better"], "no clear difference"
     )
     return models, out
+
+
+def bootstrap_losses(
+    storm_ids,
+    y,
+    losses: dict[str, np.ndarray],
+    comparisons: list[tuple[str, str]],
+    name: str = "crps",
+    n_resamples: int = 2000,
+    seed: int = 535,
+    level: float = 0.95,
+    top_quantile: float = 0.9,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The same paired storm bootstrap for per-row losses (e.g. CRPS; a point forecast's CRPS is
+    its absolute error). Metrics: mean loss over all rows (`name`) and over the rows whose TRUE
+    value is in the block's top decile (`name`_top_decile), as for the point metrics."""
+    y = np.asarray(y, dtype=float)
+    missing = sorted({n for pair in comparisons for n in pair} - set(losses))
+    if missing:
+        raise KeyError(f"comparison names with no losses: {missing}")
+    L = {k: np.asarray(v, dtype=float) for k, v in losses.items()}
+    metrics = (name, f"{name}_top_decile")
+
+    def stats(idx):
+        top = y[idx] >= np.quantile(y[idx], top_quantile)
+        return {
+            k: {metrics[0]: v[idx].mean(), metrics[1]: v[idx][top].mean()} for k, v in L.items()
+        }
+
+    groups = storm_groups(storm_ids)
+    rng = np.random.default_rng(seed)
+    draws = {k: {m: np.empty(n_resamples) for m in metrics} for k in L}
+    for b in range(n_resamples):
+        res = stats(resample(groups, rng))
+        for k in L:
+            for m in metrics:
+                draws[k][m][b] = res[k][m]
+    return _summarize(stats(np.arange(len(y))), draws, comparisons, metrics, level)
 
 
 def run(predictions: pd.DataFrame, cfg: EvaluationCfg | None = None, target: str = "peak_frac"):

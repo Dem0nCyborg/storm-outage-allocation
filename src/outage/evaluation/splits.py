@@ -24,7 +24,6 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import GroupKFold
 
 from outage.config import SplitsCfg, load_splits
 
@@ -140,6 +139,8 @@ def time_split(panel: pd.DataFrame, cfg: SplitsCfg | None = None, final: bool = 
 def grouped_cv(panel: pd.DataFrame, cfg: SplitsCfg | None = None) -> list[Fold]:
     """GroupKFold on storm_id. By default only over the non-test years, and storms whose labels
     run into the test year are left out, so the test year stays untouched."""
+    from sklearn.model_selection import GroupKFold  # here, not at the top: see models/cnn.py
+
     c = cfg or load_splits()
     st = storm_table(panel)
     eligible = pd.Series(True, index=st.index)

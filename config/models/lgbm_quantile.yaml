@@ -1,0 +1,43 @@
+# Quantile LightGBM (Phase 3): one model per quantile level, per feature set and target version.
+# Log any change in docs/decisions.md.
+#
+# Tree size (num_leaves, min_child_samples) is NOT re-tuned per quantile: it is taken from the
+# Phase 2 point model of the same feature set and transform (results/metrics/lgbm_point_val.parquet).
+# Each quantile model early-stops on 2023 with its own loss (pinball at its level).
+
+target: peak_frac
+quantiles: [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99]   # roadmap 3.1
+feature_sets: [full, pre_storm]
+transforms: [raw, log]            # quantiles are invariant to a monotone transform in theory,
+log_eps: 1.0e-4                   # but trees fit the log scale differently: compare both
+seeds: [535, 536, 537, 538, 539]  # the FIRST seed alone is the single model (lgbmq_<set>_<kind>);
+                                  # all of them form the deep ensemble (roadmap 3.2, below)
+
+max_rounds: 5000
+early_stopping_rounds: 200
+
+fixed:                            # same as the point model
+  learning_rate: 0.03
+  subsample: 0.8
+  subsample_freq: 1
+  colsample_bytree: 0.8
+  reg_lambda: 1.0
+
+# Conformal recalibration (roadmap 3.4, docs/decisions.md 2026-11-09). The quantiles are refitted
+# leave-one-TRAINING-year-out (same tree size, rounds fixed at each level's early-stopped count),
+# and each level is shifted so that, on those out-of-fold rows, the share below it equals its
+# level. 2023 is never used to fit the shift. The scale (shift by a fraction of customers, or by
+# a factor) is the one with the lower leave-one-year-out CRPS on the training years.
+# Corrected models are named <model>_cp.
+conformal:
+  scales: [raw, log]
+
+# Deep ensemble (roadmap 3.2, docs/decisions.md 2026-11-09). Every seed is a full quantile model
+# (its own bagging / feature-fraction draws via random_state, its own early stopping on 2023).
+# Two ways to combine them, both kept so they can be compared:
+#   qavg    -> <model>_qavg: average the seeds' quantiles level by level
+#   mixture -> <model>_mix:  pool the seeds' distributions (adds the seeds' disagreement)
+# Each ensemble also gets the conformal correction (<model>_qavg_cp, <model>_mix_cp), fitted on
+# its own out-of-fold predictions built the same way.
+ensemble:
+  combine: [qavg, mixture]
