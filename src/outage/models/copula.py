@@ -32,9 +32,11 @@ per year: the expected share of PITs below each level, and how many outcomes fal
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
-from scipy import stats
+from scipy import linalg, optimize, special, stats
 
 from outage import paths
 from outage.evaluation import conformal as cp
@@ -42,6 +44,9 @@ from outage.evaluation import conformal as cp
 OOF_FILE = paths.MODELS_DIR / "lgbm_quantile" / "oof_train.parquet"
 SHIFTS_FILE = paths.METRICS_DIR / "conformal_shifts_val.parquet"
 PIT_FILE = "copula_pit_train.parquet"
+PARAMS_FILE = "copula_params_train.parquet"
+LOYO_FILE = "copula_loyo_train.parquet"
+CURVE_FILE = "copula_corr_distance_train.parquet"
 
 
 def qcols(model: str, taus) -> list[str]:
@@ -185,6 +190,314 @@ def pit_check(pits: pd.DataFrame, taus) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+# ---------------------------------------------------------------- normal scores per storm
+EARTH_RADIUS_KM = 6371.0
+
+
+def distance_matrix(lat, lon) -> np.ndarray:
+    """Great-circle distance (km) between every pair of points (county centroids)."""
+    la, lo = np.radians(np.asarray(lat, float)), np.radians(np.asarray(lon, float))
+    dla, dlo = la[:, None] - la[None, :], lo[:, None] - lo[None, :]
+    h = np.sin(dla / 2) ** 2 + np.cos(la[:, None]) * np.cos(la[None, :]) * np.sin(dlo / 2) ** 2
+    return 2 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(np.clip(h, 0.0, 1.0)))
+
+
+def score_draws(lo, hi, tails: str, draws: int, clip: float, seed: int) -> np.ndarray:
+    """Normal scores of the PITs, (n_rows, n_draws): `draws` uniform draws in [lo, hi]
+    (``random``) or one column of midpoints (``mid``)."""
+    lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+    if tails == "mid":
+        return normal_scores(pit(lo, hi, "mid"), clip)[:, None]
+    if tails != "random":
+        raise ValueError(f"unknown tails rule {tails!r}")
+    rng = np.random.default_rng(seed)
+    U = lo[:, None] + rng.random((len(lo), draws)) * (hi - lo)[:, None]
+    return normal_scores(U, clip)
+
+
+@dataclass
+class Blocks:
+    """Normal scores grouped by storm: county positions (into the county order) and scores."""
+
+    storm: list[str]
+    year: np.ndarray  # fold (issue year) of each storm
+    idx: list[np.ndarray]  # positions of the storm's counties
+    Z: list[np.ndarray]  # (n_counties_in_storm, n_draws)
+
+    def subset(self, keep) -> Blocks:
+        keep = np.asarray(keep, bool)
+        pick = np.flatnonzero(keep)
+        return Blocks([self.storm[i] for i in pick], self.year[pick],
+                      [self.idx[i] for i in pick], [self.Z[i] for i in pick])  # fmt: skip
+
+    @property
+    def n_multi(self) -> int:
+        """Storms with at least two counties (the only ones that carry correlation)."""
+        return sum(len(i) >= 2 for i in self.idx)
+
+
+def storm_blocks(df: pd.DataFrame, Z: np.ndarray, fips_order) -> Blocks:
+    """Group rows (aligned with the score matrix Z) by storm. Each county once per storm."""
+    pos = {f: i for i, f in enumerate(fips_order)}
+    missing = sorted(set(df["fips"]) - set(pos))
+    if missing:
+        raise KeyError(f"counties without a centroid: {missing[:5]}")
+    Z = np.asarray(Z, float)
+    storms, years, idx, zs = [], [], [], []
+    for sid, rows in df.groupby("storm_id", sort=True).indices.items():
+        ii = np.array([pos[f] for f in df["fips"].to_numpy()[rows]])
+        if len(np.unique(ii)) != len(ii):
+            raise ValueError(f"storm {sid} lists a county twice")
+        storms.append(sid)
+        years.append(df["fold"].to_numpy()[rows[0]])
+        idx.append(ii)
+        zs.append(Z[rows])
+    return Blocks(storms, np.asarray(years), idx, zs)
+
+
+# ---------------------------------------------------------------- correlation structures
+def structured_corr(D: np.ndarray, kind: str, params: dict) -> np.ndarray:
+    """Correlation matrix of a structured model over all counties (distances D, km):
+    exchangeable   R_ij = rho
+    exp_decay      R_ij = sill * exp(-d_ij / length_km)
+    exp_decay_floor R_ij = floor + sill * exp(-d_ij / length_km)     (sill + floor <= 1)
+    Each is positive definite: a mix of the identity, a constant matrix and the exponential
+    kernel, which is positive definite for great-circle distances (Gneiting 2013)."""
+    n = len(D)
+    if kind == "independent":
+        R = np.zeros((n, n))
+    elif kind == "exchangeable":
+        R = np.full((n, n), params["rho"])
+    elif kind == "exp_decay":
+        R = params["sill"] * np.exp(-D / params["length_km"])
+    elif kind == "exp_decay_floor":
+        R = params["floor"] + params["sill"] * np.exp(-D / params["length_km"])
+    else:
+        raise ValueError(f"not a structured correlation model: {kind!r}")
+    np.fill_diagonal(R, 1.0)
+    return R
+
+
+def _unpack(kind: str, theta) -> dict:
+    """Unconstrained optimizer parameters -> model parameters."""
+    th = np.asarray(theta, float)
+    if kind == "exchangeable":
+        return {"rho": float(special.expit(th[0]))}
+    if kind == "exp_decay":
+        return {"sill": float(special.expit(th[0])), "length_km": float(np.exp(th[1]))}
+    if kind == "exp_decay_floor":
+        w = special.softmax([th[0], th[1], 0.0])  # sill, floor, rest: sill + floor < 1
+        return {"sill": float(w[0]), "floor": float(w[1]), "length_km": float(np.exp(th[2]))}
+    raise ValueError(f"nothing to fit for {kind!r}")
+
+
+def _starts(kind: str) -> list[np.ndarray]:
+    if kind == "exchangeable":
+        return [np.array([-2.0])]
+    if kind == "exp_decay":
+        return [np.array([0.0, np.log(L)]) for L in (100.0, 300.0)]
+    return [np.array([0.0, -1.0, np.log(L)]) for L in (100.0, 300.0)]
+
+
+def loglik(blocks: Blocks, R: np.ndarray) -> float:
+    """Gaussian log-likelihood of the storms' normal scores under correlation R, MINUS the
+    log-likelihood under independence, averaged over draws and summed over storms. 0 for
+    R = I; positive = R explains how counties move together better than independence."""
+    total = 0.0
+    for ii, Z in zip(blocks.idx, blocks.Z, strict=True):
+        if len(ii) < 2:
+            continue
+        try:
+            c = linalg.cho_factor(R[np.ix_(ii, ii)], lower=True, check_finite=False)
+        except linalg.LinAlgError:
+            return -np.inf
+        logdet = 2 * np.log(np.diag(c[0])).sum()
+        quad = np.einsum("ij,ij->j", Z, linalg.cho_solve(c, Z, check_finite=False))
+        total += -0.5 * (logdet + quad - np.einsum("ij,ij->j", Z, Z)).mean()
+    return float(total)
+
+
+def fit_structured(blocks: Blocks, D: np.ndarray, kind: str) -> tuple[dict, float]:
+    """Maximum-likelihood parameters of a structured model (exact Gaussian likelihood of each
+    storm's scores; several starting points, best kept). Returns (params, log-lik gain)."""
+    if kind == "independent":
+        return {}, 0.0
+
+    def neg(th):
+        v = loglik(blocks, structured_corr(D, kind, _unpack(kind, th)))
+        return 1e12 if not np.isfinite(v) else -v
+
+    best = None
+    for th0 in _starts(kind):
+        r = optimize.minimize(neg, th0, method="L-BFGS-B", options={"maxiter": 200})
+        if best is None or r.fun < best.fun:
+            best = r
+    return _unpack(kind, best.x), float(-best.fun)
+
+
+def pairwise_corr(blocks: Blocks, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Pair-by-pair correlation of the normal scores over the storms both counties are in
+    (uncentred: the scores are standard normal by construction), and the number of shared
+    storms. Pairs that never meet get r = 0 and n = 0."""
+    S, Q, N = np.zeros((n, n)), np.zeros((n, n)), np.zeros((n, n))
+    for ii, Z in zip(blocks.idx, blocks.Z, strict=True):
+        ix = np.ix_(ii, ii)
+        S[ix] += Z @ Z.T / Z.shape[1]
+        Q[ix] += (Z**2).mean(axis=1)[:, None]  # z_i^2 summed over storms shared with j
+        N[ix] += 1
+    den = np.sqrt(Q * Q.T)
+    r = np.divide(S, den, out=np.zeros((n, n)), where=den > 0)
+    np.fill_diagonal(r, 1.0)
+    return np.clip(r, -1.0, 1.0), N
+
+
+def nearest_correlation(A: np.ndarray, min_eig: float, tol: float = 1e-10,
+                        max_iter: int = 1000) -> np.ndarray:  # fmt: skip
+    """Nearest correlation matrix (Higham 2002, alternating projections with Dykstra's
+    correction), then eigenvalues floored at `min_eig` and the diagonal rescaled to 1, so every
+    sub-matrix has a Cholesky factor. A matrix that already qualifies is returned unchanged."""
+    A = (np.asarray(A, float) + np.asarray(A, float).T) / 2
+    if np.linalg.eigvalsh(A)[0] >= min_eig and np.allclose(np.diag(A), 1.0):
+        return A
+    Y, dS = A.copy(), np.zeros_like(A)
+    for _ in range(max_iter):
+        Rk = Y - dS
+        w, V = np.linalg.eigh(Rk)
+        X = (V * np.maximum(w, 0.0)) @ V.T
+        dS = X - Rk
+        Y_new = X.copy()
+        np.fill_diagonal(Y_new, 1.0)
+        done = np.linalg.norm(Y_new - Y) < tol * max(1.0, np.linalg.norm(Y))
+        Y = Y_new
+        if done:
+            break
+    w, V = np.linalg.eigh((Y + Y.T) / 2)
+    Y = (V * np.maximum(w, min_eig)) @ V.T
+    d = np.sqrt(np.diag(Y))
+    Y = Y / d[:, None] / d[None, :]
+    return (Y + Y.T) / 2
+
+
+def blend_corr(R_struct, r, N, kappa: float, min_eig: float) -> np.ndarray:
+    """Pair-by-pair estimate shrunk toward the structured model, more for pairs with fewer
+    shared storms: R_ij = S_ij + n_ij / (n_ij + kappa) * (r_ij - S_ij); then the nearest
+    correlation matrix. kappa = inf gives the structured model."""
+    if np.isinf(kappa):
+        return nearest_correlation(R_struct, min_eig)
+    w = N / (N + kappa)
+    B = R_struct + w * (r - R_struct)
+    np.fill_diagonal(B, 1.0)
+    return nearest_correlation(B, min_eig)
+
+
+def loyo_scores(blocks: Blocks, D: np.ndarray, structures, blend_base: str, kappas,
+                min_eig: float) -> tuple[pd.DataFrame, pd.DataFrame]:  # fmt: skip
+    """Leave-one-training-year-out log-likelihood gain (over independence) of every structure,
+    and of the blend for each kappa. Fits never see the held-out year."""
+    rows, krows = [], []
+    for f in np.unique(blocks.year):
+        tr, te = blocks.subset(blocks.year != f), blocks.subset(blocks.year == f)
+        fitted = {}
+        for kind in structures:
+            if kind == "blend":
+                continue
+            params, _ = fit_structured(tr, D, kind)
+            fitted[kind] = structured_corr(D, kind, params)
+            rows.append({"fold": str(f), "structure": kind, "loglik": loglik(te, fitted[kind]),
+                         "n_storms": te.n_multi})  # fmt: skip
+        if "blend" in structures:
+            if blend_base not in fitted:
+                params, _ = fit_structured(tr, D, blend_base)
+                fitted[blend_base] = structured_corr(D, blend_base, params)
+            r, N = pairwise_corr(tr, len(D))
+            for k in [*kappas, np.inf]:
+                R = blend_corr(fitted[blend_base], r, N, k, min_eig)
+                krows.append({"fold": str(f), "kappa": float(k), "loglik": loglik(te, R),
+                              "n_storms": te.n_multi})  # fmt: skip
+    return pd.DataFrame(rows), pd.DataFrame(krows)
+
+
+@dataclass
+class CopulaFit:
+    """Fitted correlation matrices over all counties (order `fips`) and the parameter table."""
+
+    fips: list[str]
+    R: dict[str, np.ndarray]
+    params: pd.DataFrame
+    loyo: pd.DataFrame
+    kappa: pd.DataFrame
+
+
+def fit_copula(blocks: Blocks, D: np.ndarray, fips, cfg, with_loyo: bool = True) -> CopulaFit:
+    """Fit every configured structure on all of `blocks`. kappa of the blend is the one with the
+    best leave-one-year-out log-likelihood (training years only)."""
+    fc = cfg.fit
+    structured = [k for k in cfg.structures if k != "blend"]
+    if "blend" in cfg.structures and fc.blend_base not in structured:
+        structured.append(fc.blend_base)
+    R, rows = {}, []
+    for kind in structured:
+        params, ll = fit_structured(blocks, D, kind)
+        R[kind] = structured_corr(D, kind, params)
+        rows.append({"structure": kind, **params, "n_params": len(params), "loglik": ll})
+    loyo = kappa = pd.DataFrame()
+    if with_loyo:
+        loyo, kappa = loyo_scores(blocks, D, cfg.structures, fc.blend_base, fc.kappa_grid,
+                                  fc.min_eig)  # fmt: skip
+    if "blend" in cfg.structures:
+        if kappa.empty:
+            raise ValueError("the blend's kappa is chosen leave-one-year-out: with_loyo=True")
+        tot = kappa.groupby("kappa")["loglik"].sum()
+        k = float(tot.idxmax())
+        r, N = pairwise_corr(blocks, len(D))
+        R["blend"] = blend_corr(R[fc.blend_base], r, N, k, fc.min_eig)
+        base = next(x for x in rows if x["structure"] == fc.blend_base)
+        shared = {c: base[c] for c in ("sill", "floor", "length_km") if c in base}
+        rows.append(
+            {"structure": "blend", **shared, "kappa": k, "n_params": base["n_params"] + 1,
+             "loglik": loglik(blocks, R["blend"])}
+        )  # fmt: skip
+    params = pd.DataFrame(rows)
+    params["loglik_per_storm"] = params["loglik"] / blocks.n_multi
+    if not loyo.empty:
+        lo = loyo.groupby("structure")["loglik"].sum() / loyo.groupby("structure")["n_storms"].sum()
+        params["loyo_loglik_per_storm"] = params["structure"].map(lo)
+        if "blend" in cfg.structures:
+            kk = kappa[kappa["kappa"] == params.loc[params.structure == "blend", "kappa"].item()]
+            params.loc[params.structure == "blend", "loyo_loglik_per_storm"] = (
+                kk["loglik"].sum() / kk["n_storms"].sum()
+            )
+    params = params[params["structure"].isin(cfg.structures)].reset_index(drop=True)
+    R = {k: v for k, v in R.items() if k in cfg.structures}
+    R["independent"] = np.eye(len(D))
+    return CopulaFit(list(fips), R, params, loyo, kappa)
+
+
+def corr_by_distance(blocks: Blocks, D: np.ndarray, edges) -> pd.DataFrame:
+    """Pooled correlation of the normal scores of county pairs in the same storm, by distance
+    bin (the empirical curve the decay models are fitted to)."""
+    edges = np.asarray(edges, float)
+    k = len(edges) - 1
+    S, Qa, Qb, P, M = (np.zeros(k) for _ in range(5))
+    for ii, Z in zip(blocks.idx, blocks.Z, strict=True):
+        if len(ii) < 2:
+            continue
+        a, b = np.triu_indices(len(ii), 1)
+        d = D[ii[a], ii[b]]
+        j = np.digitize(d, edges) - 1
+        ok = (j >= 0) & (j < k)
+        prod = (Z[a] * Z[b]).mean(axis=1)
+        np.add.at(S, j[ok], prod[ok])
+        np.add.at(Qa, j[ok], (Z[a] ** 2).mean(axis=1)[ok])
+        np.add.at(Qb, j[ok], (Z[b] ** 2).mean(axis=1)[ok])
+        np.add.at(P, j[ok], 1)
+        np.add.at(M, j[ok], d[ok])
+    return pd.DataFrame({"d_lo_km": edges[:-1], "d_hi_km": edges[1:], "n_pairs": P.astype(int),
+                         "mean_d_km": np.divide(M, P, out=np.full(k, np.nan), where=P > 0),
+                         "corr": np.divide(S, np.sqrt(Qa * Qb), out=np.full(k, np.nan),
+                                           where=P > 0)})  # fmt: skip
+
+
 # ---------------------------------------------------------------- entry point
 def input_hash() -> str:
     """Config hash the Phase 3 files must carry (same recipe as models/quantile.py)."""
@@ -206,25 +519,85 @@ def check_hash(df: pd.DataFrame, what: str) -> None:
                            "rerun `make quantile`")  # fmt: skip
 
 
+def county_distances() -> tuple[list[str], np.ndarray]:
+    """Study counties in FIPS order and their centroid distances (km)."""
+    ref = pd.read_parquet(paths.COUNTY_REF).sort_values("fips").reset_index(drop=True)
+    return ref["fips"].tolist(), distance_matrix(ref["lat"], ref["lon"])
+
+
+def save_fit(fit: CopulaFit, path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(path, fips=np.array(fit.fips), **{f"R_{k}": v for k, v in fit.R.items()})
+
+
+def load_fit(path) -> tuple[list[str], dict[str, np.ndarray]]:
+    with np.load(path) as f:
+        return f["fips"].tolist(), {k[2:]: f[k] for k in f.files if k.startswith("R_")}
+
+
+def fit_dir():
+    return paths.MODELS_DIR / "copula"
+
+
 def main() -> None:
+    import time
+
     from outage.config import config_hash, load_copula, load_lgbm_quantile
 
     cfg, qcfg = load_copula(), load_lgbm_quantile()
+    pc = cfg.pit
     oof, shifts = pd.read_parquet(OOF_FILE), pd.read_parquet(SHIFTS_FILE)
     check_hash(oof, OOF_FILE.name)
     check_hash(shifts, SHIFTS_FILE.name)
+    h = config_hash(cfg, qcfg)
+    m = paths.METRICS_DIR
+    pd.set_option("display.width", 160)
+
+    # step 1: percentiles of the training outcomes
     pits = training_pits(oof, shifts, cfg, qcfg)
     check = pit_check(pits, qcfg.quantiles)
-    h = config_hash(cfg, qcfg)
-    check.assign(config_hash=h).to_parquet(paths.METRICS_DIR / PIT_FILE, index=False)
-
-    pd.set_option("display.width", 160)
+    check.assign(config_hash=h).to_parquet(m / PIT_FILE, index=False)
     show = check.copy()
     for c in show.columns:
         if c.startswith(("below_", "flat_")) or c == "mean_abs_gap":
             show[c] = (100 * show[c]).round(1)
     print(f"Corrected out-of-fold forecasts of {cfg.marginal}, 2019-2022 (percent):")
     print(show.to_string(index=False))
+
+    # step 2: correlation structures, for the configured tails rule and the other one
+    fips, D = county_distances()
+    params, loyo, curves = [], [], []
+    for tails in (pc.tails, "mid" if pc.tails == "random" else "random"):
+        t0 = time.perf_counter()
+        Z = score_draws(pits["lo"], pits["hi"], tails, pc.draws, pc.clip, pc.seed)
+        blocks = storm_blocks(pits, Z, fips)
+        fit = fit_copula(blocks, D, fips, cfg)
+        save_fit(fit, fit_dir() / f"fit_train_{tails}.npz")
+        params.append(fit.params.assign(tails=tails))
+        loyo.append(pd.concat([fit.loyo.assign(kappa=np.nan), fit.kappa.assign(structure="blend")],
+                              ignore_index=True).assign(tails=tails))  # fmt: skip
+        curves.append(corr_by_distance(blocks, D, cfg.fit.distance_bins_km).assign(tails=tails))
+        print(f"\nfitted with tails={tails} ({time.perf_counter() - t0:.0f}s)")
+    params = pd.concat(params, ignore_index=True)
+    params.assign(config_hash=h).to_parquet(m / PARAMS_FILE, index=False)
+    pd.concat(loyo, ignore_index=True).assign(config_hash=h).to_parquet(m / LOYO_FILE, index=False)
+    curves = pd.concat(curves, ignore_index=True)
+    curves.assign(config_hash=h).to_parquet(m / CURVE_FILE, index=False)
+
+    shown = ("tails", "structure", "rho", "sill", "floor", "length_km", "kappa", "n_params",
+             "loglik_per_storm", "loyo_loglik_per_storm")  # fmt: skip
+    cols = [c for c in shown if c in params]
+    print("\nCorrelation structures, 2019-2022 (log-likelihood gain over independence per storm):")
+    print(params[cols].round(3).to_string(index=False))
+    print("\nCorrelation of normal scores by distance (pairs in the same storm):")
+    print(curves.pivot(index=["d_lo_km", "d_hi_km"], columns="tails", values="corr")
+          .round(3).to_string())  # fmt: skip
+    L = params.set_index(["tails", "structure"])["length_km"].dropna()
+    for kind in sorted({k for _, k in L.index}):
+        a, b = L.get((pc.tails, kind)), L.get(("mid" if pc.tails == "random" else "random", kind))
+        if a is not None and b is not None:
+            flag = "  <-- more than 10% apart" if abs(b - a) / a > 0.10 else ""
+            print(f"decay length {kind}: {a:.0f} km ({pc.tails}) vs {b:.0f} km{flag}")
 
 
 if __name__ == "__main__":

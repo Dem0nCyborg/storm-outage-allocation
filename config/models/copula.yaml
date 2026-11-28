@@ -26,6 +26,16 @@ pit:
 # required ablation (Sigma = I) and is scored in every comparison.
 structures: [independent, exchangeable, exp_decay, exp_decay_floor, blend]
 
+# Fitting (2019-2022 out-of-fold scores only). Structured models: exact Gaussian likelihood of
+# each storm's scores. The blend shrinks each pair's own estimate toward `blend_base`, by
+# n_ij / (n_ij + kappa) for a pair sharing n_ij storms; kappa from `kappa_grid` by
+# leave-one-training-year-out likelihood (2023 not used).
+fit:
+  blend_base: exp_decay_floor
+  kappa_grid: [5, 10, 20, 40, 80, 160]
+  min_eig: 1.0e-4          # eigenvalue floor after the nearest-correlation projection
+  distance_bins_km: [0, 25, 50, 75, 100, 150, 200, 300, 400, 600, 1000]
+
 selection:
   primary: variogram   # variogram score, p = 0.5, averaged over the county pairs of each storm
   variogram_p: 0.5

@@ -206,3 +206,209 @@ def test_copula_config_loads_and_keeps_the_independence_ablation():
         CopulaCfg(**{**raw, "structures": ["independent", "blend", "exp_decay"]})
     with pytest.raises(ValueError, match="conformal-corrected"):
         CopulaCfg(**{**raw, "marginal": "lgbmq_full_log_qavg"})
+
+
+# ================================================================ step 2: correlation structures
+def _grid_counties(n_side=6, spacing_deg=0.5):
+    lat, lon = np.meshgrid(
+        40 + spacing_deg * np.arange(n_side), -78 + spacing_deg * np.arange(n_side)
+    )
+    return lat.ravel(), lon.ravel()
+
+
+def _synthetic_blocks(R, n_storms=400, sizes=(3, 12), draws=1, seed=11, n_years=4):
+    """Storms hitting random subsets of counties, scores ~ N(0, R[subset])."""
+    rng = np.random.default_rng(seed)
+    n = len(R)
+    storms, years, idx, zs = [], [], [], []
+    for s in range(n_storms):
+        k = rng.integers(sizes[0], sizes[1] + 1)
+        ii = np.sort(rng.choice(n, size=k, replace=False))
+        L = np.linalg.cholesky(R[np.ix_(ii, ii)])
+        zs.append(L @ rng.standard_normal((k, draws)))
+        storms.append(f"s{s:04d}")
+        years.append(2019 + s % n_years)
+        idx.append(ii)
+    return cop.Blocks(storms, np.asarray(years), idx, zs)
+
+
+def test_distance_matrix_known_values():
+    # New York City to Philadelphia: about 130 km
+    D = cop.distance_matrix([40.7128, 39.9526], [-74.0060, -75.1652])
+    assert D[0, 1] == pytest.approx(130, abs=3)
+    assert D[0, 0] == 0 and D[0, 1] == D[1, 0]
+
+
+def test_structured_models_are_valid_correlation_matrices():
+    lat, lon = _grid_counties()
+    D = cop.distance_matrix(lat, lon)
+    rng = np.random.default_rng(12)
+    for kind in ("exchangeable", "exp_decay", "exp_decay_floor"):
+        for _ in range(5):
+            p = cop._unpack(kind, rng.normal(0, 2, 3))
+            R = cop.structured_corr(D, kind, p)
+            assert np.allclose(np.diag(R), 1) and np.allclose(R, R.T)
+            assert np.linalg.eigvalsh(R)[0] > 0
+    p = cop._unpack("exp_decay_floor", [5.0, 5.0, 0.0])
+    assert p["sill"] + p["floor"] < 1
+    assert np.array_equal(cop.structured_corr(D, "independent", {}), np.eye(len(D)))
+    with pytest.raises(ValueError):
+        cop.structured_corr(D, "blend", {})
+
+
+def test_loglik_is_zero_under_independence_and_prefers_the_true_matrix():
+    lat, lon = _grid_counties()
+    D = cop.distance_matrix(lat, lon)
+    R = cop.structured_corr(D, "exp_decay", {"sill": 0.6, "length_km": 80})
+    b = _synthetic_blocks(R)
+    assert cop.loglik(b, np.eye(len(D))) == pytest.approx(0, abs=1e-9)
+    assert cop.loglik(b, R) > 20
+    bad = np.full_like(R, 0.99)
+    np.fill_diagonal(bad, 1)
+    bad[0, 1] = bad[1, 0] = -0.99  # not positive definite
+    b0 = cop.Blocks(["x"], np.array([2019]), [np.array([0, 1, 2])], [np.zeros((3, 1))])
+    assert cop.loglik(b0, bad) == -np.inf
+
+
+def test_fitting_independent_data_recovers_the_identity():
+    """Roadmap 8.3: a copula fitted on independent data must give Sigma ~ I."""
+    lat, lon = _grid_counties()
+    D = cop.distance_matrix(lat, lon)
+    b = _synthetic_blocks(np.eye(len(D)), n_storms=300, draws=4)
+    p, ll = cop.fit_structured(b, D, "exchangeable")
+    assert p["rho"] < 0.03 and ll < 3
+    p, _ = cop.fit_structured(b, D, "exp_decay")
+    R = cop.structured_corr(D, "exp_decay", p)
+    off = R[~np.eye(len(D), dtype=bool)]
+    assert np.abs(off).max() < 0.1
+    r, N = cop.pairwise_corr(b, len(D))
+    m = N >= 5
+    np.fill_diagonal(m, False)
+    assert m.sum() > 100 and abs(r[m].mean()) < 0.03  # no bias: noise around zero
+
+
+def test_fitting_recovers_known_decay_parameters():
+    lat, lon = _grid_counties(n_side=7)
+    D = cop.distance_matrix(lat, lon)
+    true = {"sill": 0.5, "length_km": 90.0}
+    b = _synthetic_blocks(cop.structured_corr(D, "exp_decay", true), n_storms=250, draws=6)
+    p, _ = cop.fit_structured(b, D, "exp_decay")
+    assert p["sill"] == pytest.approx(true["sill"], abs=0.08)
+    assert p["length_km"] == pytest.approx(true["length_km"], rel=0.3)
+    pf, llf = cop.fit_structured(b, D, "exp_decay_floor")
+    assert pf["floor"] < 0.1  # no floor in the truth
+    pe, lle = cop.fit_structured(b, D, "exchangeable")
+    assert lle < llf
+
+
+def test_pairwise_corr_matches_complete_data_and_counts_shared_storms():
+    rng = np.random.default_rng(13)
+    Z = rng.multivariate_normal([0, 0, 0], [[1, 0.5, 0], [0.5, 1, 0], [0, 0, 1]], size=3000)
+    b = cop.Blocks([f"s{i}" for i in range(3000)], np.zeros(3000), [np.arange(3)] * 3000,
+                   [z[:, None] for z in Z])  # fmt: skip
+    r, N = cop.pairwise_corr(b, 4)  # county 3 is never hit
+    assert r[0, 1] == pytest.approx(0.5, abs=0.05) and abs(r[0, 2]) < 0.06
+    assert N[0, 1] == 3000 and N[0, 3] == 0 and r[0, 3] == 0 and r[3, 3] == 1
+
+
+def test_nearest_correlation_repairs_an_invalid_matrix_and_keeps_a_valid_one():
+    A = np.array([[1, 0.9, -0.9], [0.9, 1, 0.9], [-0.9, 0.9, 1.0]])
+    assert np.linalg.eigvalsh(A)[0] < 0
+    R = cop.nearest_correlation(A, 1e-4)
+    assert np.allclose(np.diag(R), 1) and np.linalg.eigvalsh(R)[0] > 0
+    assert np.allclose(cop.nearest_correlation(R, 1e-4), R, atol=1e-8)
+    np.linalg.cholesky(R)
+    lat, lon = _grid_counties()
+    S = cop.structured_corr(
+        cop.distance_matrix(lat, lon), "exp_decay", {"sill": 0.5, "length_km": 50}
+    )
+    assert np.array_equal(cop.nearest_correlation(S, 1e-4), S)
+
+
+def test_blend_moves_from_the_structured_model_to_the_pair_estimates():
+    S = np.array([[1, 0.2, 0.2], [0.2, 1, 0.2], [0.2, 0.2, 1.0]])
+    r = np.array([[1, 0.6, 0.0], [0.6, 1, 0.0], [0.0, 0.0, 1.0]])
+    N = np.full((3, 3), 50.0)
+    assert np.allclose(cop.blend_corr(S, r, N, np.inf, 1e-4), S)
+    B = cop.blend_corr(S, r, N, 50.0, 1e-4)  # weight 1/2
+    assert B[0, 1] == pytest.approx(0.4, abs=1e-6) and B[0, 2] == pytest.approx(0.1, abs=1e-6)
+    B0 = cop.blend_corr(S, r, np.zeros((3, 3)), 1.0, 1e-4)  # pairs never met: structured
+    assert np.allclose(B0, S)
+
+
+def test_storm_blocks_groups_rows_and_checks_counties():
+    df = pd.DataFrame({"storm_id": ["b", "a", "b", "a"], "fips": ["2", "1", "1", "3"],
+                       "fold": [2020, 2019, 2020, 2019]})  # fmt: skip
+    Z = np.arange(8.0).reshape(4, 2)
+    b = cop.storm_blocks(df, Z, ["1", "2", "3"])
+    assert b.storm == ["a", "b"] and list(b.year) == [2019, 2020]
+    assert list(b.idx[0]) == [0, 2] and np.array_equal(b.Z[0], Z[[1, 3]])
+    assert b.n_multi == 2 and b.subset([True, False]).storm == ["a"]
+    with pytest.raises(KeyError):
+        cop.storm_blocks(df, Z, ["1", "2"])
+    with pytest.raises(ValueError, match="twice"):
+        cop.storm_blocks(df.assign(fips=["1", "1", "1", "3"]), Z, ["1", "2", "3"])
+
+
+def test_score_draws_shapes_and_reproducibility():
+    lo, hi = np.array([0.0, 0.4, 0.99]), np.array([0.05, 0.4, 1.0])
+    a = cop.score_draws(lo, hi, "random", 20, 1e-6, 1)
+    assert a.shape == (3, 20) and np.array_equal(a, cop.score_draws(lo, hi, "random", 20, 1e-6, 1))
+    assert np.allclose(a[1], stats.norm.ppf(0.4)) and np.all(a[0] <= stats.norm.ppf(0.05))
+    m = cop.score_draws(lo, hi, "mid", 20, 1e-6, 1)
+    assert m.shape == (3, 1) and m[0, 0] == pytest.approx(stats.norm.ppf(0.025))
+
+
+def test_corr_by_distance_counts_every_pair_once():
+    lat, lon = _grid_counties()
+    D = cop.distance_matrix(lat, lon)
+    b = _synthetic_blocks(np.eye(len(D)), n_storms=50)
+    c = cop.corr_by_distance(b, D, [0, 50, 100, 5000])
+    assert c["n_pairs"].sum() == sum(len(i) * (len(i) - 1) // 2 for i in b.idx)
+
+
+def test_loyo_fits_never_see_the_held_out_year(monkeypatch):
+    lat, lon = _grid_counties()
+    D = cop.distance_matrix(lat, lon)
+    b = _synthetic_blocks(cop.structured_corr(D, "exp_decay", {"sill": 0.5, "length_km": 80}),
+                          n_storms=120)  # fmt: skip
+    seen = []
+    real = cop.fit_structured
+
+    def spy(blocks, D, kind):
+        seen.append(set(blocks.year))
+        return real(blocks, D, kind)
+
+    monkeypatch.setattr(cop, "fit_structured", spy)
+    monkeypatch.setattr(cop, "pairwise_corr", lambda bl, n: (seen.append(set(bl.year)),
+                        np.eye(n), np.zeros((n, n)))[1:])  # fmt: skip
+    loyo, kappa = cop.loyo_scores(b, D, ["independent", "exp_decay", "blend"], "exp_decay",
+                                  [10.0], 1e-4)  # fmt: skip
+    years = sorted(set(b.year))
+    # per held-out year: the independent and exp_decay fits, then the blend's pair estimates
+    # (the blend reuses the exp_decay fit as its base)
+    assert len(seen) == 3 * len(years)
+    for k, f in enumerate(years):
+        assert all(s == set(years) - {f} for s in seen[3 * k : 3 * k + 3])
+    assert set(loyo["fold"]) == {str(y) for y in years}
+    assert set(kappa["kappa"]) == {10.0, np.inf}
+
+
+def test_fit_copula_returns_every_configured_structure():
+    lat, lon = _grid_counties(n_side=5)
+    D = cop.distance_matrix(lat, lon)
+    b = _synthetic_blocks(cop.structured_corr(D, "exp_decay", {"sill": 0.5, "length_km": 80}),
+                          n_storms=80, draws=3)  # fmt: skip
+    cfg = load_copula()
+    fit = cop.fit_copula(b, D, [str(i) for i in range(len(D))], cfg)
+    assert set(fit.R) == set(cfg.structures)
+    assert list(fit.params["structure"]) == list(cfg.structures)
+    assert np.array_equal(fit.R["independent"], np.eye(len(D)))
+    for R in fit.R.values():
+        np.linalg.cholesky(R)
+    gain = fit.params.set_index("structure")["loyo_loglik_per_storm"]
+    assert gain["exp_decay"] > gain["exchangeable"] > 0 == gain["independent"]
+    assert fit.params.loc[fit.params.structure == "blend", "kappa"].item() in [
+        *cfg.fit.kappa_grid,
+        np.inf,
+    ]

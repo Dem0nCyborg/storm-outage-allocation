@@ -430,9 +430,26 @@ class CopulaSelectionCfg(_Strict):
     variogram_p: float = Field(gt=0, le=2)
 
 
+class CopulaFitCfg(_Strict):
+    blend_base: Literal["exchangeable", "exp_decay", "exp_decay_floor"]
+    kappa_grid: list[float] = Field(min_length=1)
+    min_eig: float = Field(gt=0, lt=0.1)
+    distance_bins_km: list[float] = Field(min_length=2)
+
+    @model_validator(mode="after")
+    def _check(self) -> CopulaFitCfg:
+        if any(k <= 0 for k in self.kappa_grid):
+            raise ValueError(f"kappa values must be positive: {self.kappa_grid}")
+        b = self.distance_bins_km
+        if any(y <= x for x, y in zip(b, b[1:], strict=False)) or b[0] < 0:
+            raise ValueError(f"distance bins must be increasing from >= 0: {b}")
+        return self
+
+
 class CopulaCfg(_Strict):
     marginal: str
     pit: CopulaPitCfg
+    fit: CopulaFitCfg
     structures: list[Literal[COPULA_STRUCTURES]] = Field(min_length=2)
     selection: CopulaSelectionCfg
 

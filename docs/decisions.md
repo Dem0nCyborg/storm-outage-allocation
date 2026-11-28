@@ -12,6 +12,40 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-28 — Phase 4 copula step 2: correlation structures fitted on 2019-2022
+`make copula` -> `copula_params_train.parquet`, `copula_loyo_train.parquet`,
+`copula_corr_distance_train.parquet`; matrices in `models/copula/fit_train_<tails>.npz`.
+- **Distances:** great-circle between county centroids (`county_ref.parquet`).
+- **Fitting:** exact Gaussian likelihood of each storm's normal scores (1,030 of the 1,039
+  training storms hit 2+ counties), maximized over the structure's parameters (L-BFGS-B, two
+  starting lengths, best kept), averaged over the 20 PIT draws. Reported as the gain over
+  independence per storm. Each structure is also scored leave-one-training-year-out (fit on
+  three years, score the fourth) as a training-side check; the choice is still made on 2023.
+- **Blend:** base pre-declared as `exp_decay_floor` (it nests the other two structured models).
+  The pair estimate is the uncentred correlation of the normal scores over the pair's shared
+  storms (the scores are standard normal by construction). Result projected to the nearest
+  correlation matrix (Higham 2002), eigenvalues floored at 1e-4, so every storm's sub-matrix has
+  a Cholesky factor.
+- **Results (random tails; gain over independence per storm, leave-one-year-out):**
+  one shared correlation rho = 0.19: 0.73 · decay 0.46 exp(-d / 116 km): 1.10 ·
+  decay with floor 0.05 + 0.43 exp(-d / 90 km): 1.10 · blend: kappa = inf, i.e. identical to the
+  decay with floor. Decay beats one shared correlation in each of the four held-out years; the
+  floor adds almost nothing (+0.001 per storm).
+- **The pair-by-pair estimates only hurt out of year**, more so the more weight they get
+  (gain at kappa = 160: 1.06; 40: 0.44; 20: -81; 5: -2,125 per storm). With a median of 13
+  shared storms per pair they are noise; this is the evidence for the structured model.
+- **Correlation of forecast surprises by distance** (pairs in the same storm): 0.31-0.34 within
+  50 km, 0.26 at 75-100 km, 0.20 at 150-200 km, 0.15 at 200-400 km. Report line: *after the
+  forecast, outages in neighbouring counties still move together, with a characteristic length of
+  roughly 90-120 km.* Even adjacent counties correlate only ~0.45 at zero distance (sill < 1).
+- **Observation, not acted on:** the correlation rises again beyond 400 km (0.22-0.25; 4% of
+  pairs). Such pairs occur only in large multi-state storms, which suggests the storm-wide shared
+  surprise is bigger in big storms. A storm-size-dependent floor is not one of the pre-declared
+  structures and is not added after seeing data; future work.
+- **Midpoint sensitivity:** decay lengths 3-5% longer (93 vs 90 km, 122 vs 116 km), parameters
+  within 0.03; under the 10% line, so not flagged. Whether it changes the 2023 choice is checked
+  in the scoring step.
+
 ## 2026-11-28 — Phase 4 copula: choices fixed before fitting (`config/models/copula.yaml`)
 Set before any copula is fitted or any 2023 score is seen.
 - **Marginal:** `lgbmq_full_log_qavg_cp`, the declared Phase 3 model. Not switched on the
