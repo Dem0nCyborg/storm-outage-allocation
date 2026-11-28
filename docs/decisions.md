@@ -12,6 +12,53 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-28 — Phase 4 copula: choices fixed before fitting (`config/models/copula.yaml`)
+Set before any copula is fitted or any 2023 score is seen.
+- **Marginal:** `lgbmq_full_log_qavg_cp`, the declared Phase 3 model. Not switched on the
+  2024 results (the CNN scored slightly better there, not clearly). The CNN can be run through
+  the same pipeline later as a sensitivity check only.
+- **Percentiles (PIT) for fitting come from forecasts that did not see the storm:** the
+  out-of-fold training quantiles (leave-one-year-out over 2019-2022), conformal-corrected on
+  Phase 3's chosen scale (log), with **each year's shift fitted on the other three years**.
+  The stored shifts (fitted on all four years pooled) would let each training outcome take part
+  in its own correction; the leave-one-year-out version is the exact analogue of a new year at
+  prediction time. The code checks that the stored shifts equal the pooled refit, so the two
+  Phase 3 files belong together, and that both carry the current config hash.
+- **Outcomes on a flat part of the forecast** (below the 5% quantile, above the 99%, or on a
+  tie) only pin the percentile to an interval [lo, hi] (the forecast puts 5% / 1% of its mass at
+  its outer quantiles). Default: a uniform draw in [lo, hi], exactly uniform PITs if the
+  forecast is calibrated; the copula fit is repeated over 20 draws and averaged to remove the
+  draw's noise. Sensitivity check: the midpoint; if it changes the chosen structure or moves the
+  fitted decay length by more than 10%, that is reported. These rules affect only *fitting*:
+  the 2023 / 2024 scores compare scenarios with the real outcomes directly.
+  Alternatives considered: extending the tails (would change the declared Phase 3 forecast);
+  writing the intervals into the likelihood as censored data (exact, but slow and complex for
+  ~7% of rows; kept as a fallback if the sensitivity check shows the choice matters).
+- **Correlation structures compared on 2023**, fixed now, in order of simplicity:
+  independence (Sigma = I, the required ablation) -> one correlation shared by all counties of
+  a storm -> exponential decay with distance -> decay with a floor -> blend of the pair-by-pair
+  estimate with the structured one. The list does not grow after 2023 is seen.
+  Why structured first: a storm hits a median of 7 counties; the median county pair shares only
+  13 training storms (10% share 5 or fewer, 28% share 20+), so a 150 x 150 pair-by-pair matrix
+  is mostly noise and not positive definite. Ledoit-Wolf needs complete rows, which storms never
+  give, so it is not used directly.
+- **Choice metric on 2023: the variogram score** (p = 0.5, on `peak_frac`, averaged over the
+  county pairs of each storm, then over storms), the proper score that reacts to which counties
+  move together. The CRPS of the storm's regional total (customers out) is reported next to it as
+  the easy-to-explain number; the energy score is reported but known to be weak at detecting
+  wrong correlation. **Tie rule:** the simplest structure that no more complex one beats clearly
+  (storm bootstrap, 95%) is chosen.
+- Copula settings live in `config/models/copula.yaml`, not `evaluation.yaml`: the Phase 3 files'
+  config hash covers `evaluation.yaml`, and editing it would force `make quantile` / `make cnn`
+  reruns.
+- **Check of the corrected out-of-fold forecasts** (`copula_pit_train.parquet`): pooled over
+  2019-2022 the share below each level matches the level within 0.5 pp (mean gap 0.1 pp); by
+  year the mean gap is 0.7-1.7 pp (55% of 2020's outcomes fall below the forecast median, 45%
+  of 2019's). 5.6% of outcomes fall below the corrected 5% quantile and 1.0% above the 99%: these
+  6.6% get the interval rule above; no ties inside. A year-level drift like this is shared by
+  all counties of a storm, so part of the correlation the copula finds is "this year runs
+  hotter / colder than forecast"; it is present at prediction time too, so it belongs in Sigma.
+
 ## 2026-11-27 — Phase 3 one-time 2024 test (`evaluation/final_test_dist.py`, `make final-dist`)
 Same protocol as the Phase 2 test: decided before 2024 is looked at, run once.
 - **Forecasts tested:** `lgbmq_full_log_qavg_cp` (carried forward), `cnn_full_log_qavg_cp`,

@@ -414,6 +414,54 @@ def load_cnn() -> CnnCfg:
     return CnnCfg(**_read("models/cnn.yaml"))
 
 
+# ---------------- models/copula.yaml (Phase 4) ----------------
+COPULA_STRUCTURES = ("independent", "exchangeable", "exp_decay", "exp_decay_floor", "blend")
+
+
+class CopulaPitCfg(_Strict):
+    tails: Literal["random", "mid"]
+    draws: int = Field(ge=1)
+    clip: float = Field(gt=0, lt=0.01)
+    seed: int
+
+
+class CopulaSelectionCfg(_Strict):
+    primary: Literal["variogram", "regional_total_crps", "energy"]
+    variogram_p: float = Field(gt=0, le=2)
+
+
+class CopulaCfg(_Strict):
+    marginal: str
+    pit: CopulaPitCfg
+    structures: list[Literal[COPULA_STRUCTURES]] = Field(min_length=2)
+    selection: CopulaSelectionCfg
+
+    @model_validator(mode="after")
+    def _check(self) -> CopulaCfg:
+        if not self.marginal.endswith("_cp"):
+            raise ValueError(
+                f"copula marginal must be a conformal-corrected model: {self.marginal}"
+            )
+        if "independent" not in self.structures:
+            raise ValueError("the independence ablation (Sigma = I) must stay in `structures`")
+        if len(set(self.structures)) != len(self.structures):
+            raise ValueError(f"duplicate copula structures: {self.structures}")
+        order = [COPULA_STRUCTURES.index(s) for s in self.structures]
+        if order != sorted(order):
+            raise ValueError(f"structures must be in order of simplicity: {COPULA_STRUCTURES}")
+        return self
+
+    @property
+    def base_model(self) -> str:
+        """The uncorrected model whose out-of-fold quantiles are stored (name without _cp)."""
+        return self.marginal[: -len("_cp")]
+
+
+@lru_cache
+def load_copula() -> CopulaCfg:
+    return CopulaCfg(**_read("models/copula.yaml"))
+
+
 @lru_cache
 def load_evaluation() -> EvaluationCfg:
     return EvaluationCfg(**_read("evaluation.yaml"))

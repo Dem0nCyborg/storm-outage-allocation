@@ -1,0 +1,31 @@
+# Gaussian copula over counties (Phase 4, roadmap 8). Log any change in docs/decisions.md.
+#
+# The copula joins the per-county forecasts of the declared Phase 3 model into whole-storm
+# scenarios. It is fitted on percentiles (PIT values) of the training outcomes under forecasts
+# that did not see them: the out-of-fold training quantiles (models/lgbm_quantile/oof_train.parquet,
+# leave-one-year-out over 2019-2022), conformal-corrected with shifts fitted on the OTHER training
+# years, on the scale Phase 3 chose for this model.
+
+marginal: lgbmq_full_log_qavg_cp   # declared Phase 3 model; not switched on 2024 results
+
+# Percentile of an outcome under its forecast. Between the 8 quantile levels the forecast's
+# quantile function is piecewise linear; beyond 5% / 99% it is flat, i.e. the forecast puts a
+# 5% (1%) mass AT its 5% (99%) quantile. An outcome in such a flat part (beyond the outer
+# quantiles, or on a tie such as a forecast of exactly zero) is only known to lie in an interval
+# of percentiles [lo, hi]:
+#   random -> a uniform draw in [lo, hi] (exactly uniform PITs if the forecast is calibrated)
+#   mid    -> (lo + hi) / 2 (sensitivity check)
+pit:
+  tails: random
+  draws: 20          # the copula fit is repeated over this many random draws and averaged
+  clip: 1.0e-6       # PITs are clipped to (clip, 1 - clip) before the normal quantile function
+  seed: 535
+
+# Correlation structures compared on 2023, in order of simplicity. Under the tie rule (below),
+# the simplest structure that no more complex one beats clearly is chosen. `independent` is the
+# required ablation (Sigma = I) and is scored in every comparison.
+structures: [independent, exchangeable, exp_decay, exp_decay_floor, blend]
+
+selection:
+  primary: variogram   # variogram score, p = 0.5, averaged over the county pairs of each storm
+  variogram_p: 0.5
