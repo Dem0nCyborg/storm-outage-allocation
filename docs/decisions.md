@@ -81,6 +81,9 @@ inputs log1p first; missing tabular values get the training median plus an indic
   and on macOS each ships its own OpenMP runtime next to PyTorch's; on Linux all three share one,
   so the tests never saw it. Both are now imported only inside the functions that use them; a
   test checks that the CNN's imports load neither, and `cnn.main` refuses to start if they are.
+  The test suite had the same problem once the CNN tests existed (pytest loads every test in
+  one process): the PyTorch tests now live in `tests/torch/` and `make test` runs them in a
+  second process; `tests/conftest.py` stops a run that has both libraries loaded.
 Alternative considered: a larger patch or a pretrained backbone. Not with 12,707 training rows from
 1,039 storms (rows of one storm share most of their patch).
 

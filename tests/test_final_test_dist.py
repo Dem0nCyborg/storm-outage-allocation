@@ -1,6 +1,7 @@
-"""One-time 2024 test of the Phase 3 forecasts: refits with frozen settings on a synthetic panel,
-scoring and the 2023-vs-2024 table, the stale-config guard, the one-run guard, and that the
-scoring process loads neither LightGBM nor PyTorch."""
+"""One-time 2024 test of the Phase 3 forecasts: the LightGBM refit with frozen settings on a
+synthetic panel, scoring and the 2023-vs-2024 table, the stale-config guard, the one-run guard,
+and that the scoring process loads neither LightGBM nor PyTorch. The CNN refit is tested in
+tests/torch/ (PyTorch runs in its own test process)."""
 
 import subprocess
 import sys
@@ -28,18 +29,34 @@ def _qcfg() -> LgbmQuantileCfg:
     return LgbmQuantileCfg(**d)
 
 
-@pytest.fixture(scope="module")
-def synthetic():
-    from test_cnn import _cfg
+def synthetic_panel():
     from test_lgbm_point import _panel
 
-    p = _panel(storms_per_year=15, counties=8, seed=5)
+    return _panel(storms_per_year=15, counties=8, seed=5)
+
+
+def synthetic_grids(p):
     rng = np.random.default_rng(5)
     X = rng.normal(0, 1, (len(p), len(CHANNELS), 9, 9)).astype("float32")
     X[:, 2:6] = np.abs(X[:, 2:6])
-    grids = {"X": X, "coverage": np.ones(len(p)), "channels": np.array(CHANNELS),
-             "storm_id": p["storm_id"].to_numpy(), "fips": p["fips"].to_numpy()}  # fmt: skip
-    return p, grids, _cfg(seeds=[535, 536])
+    return {"X": X, "coverage": np.ones(len(p)), "channels": np.array(CHANNELS),
+            "storm_id": p["storm_id"].to_numpy(), "fips": p["fips"].to_numpy()}  # fmt: skip
+
+
+def fake_cnn_part(p):
+    """Stand-in for the CNN refit's output (the real one needs PyTorch: tests/torch/)."""
+    test = p.iloc[time_split(p, final=True).test]
+    base = test[["storm_id", "fips", "issue_time", "peak_frac"]].reset_index(drop=True)
+    qs = np.quantile(test["peak_frac"], TAUS)
+    names = [f"{v}_full_log_qavg{s}" for v in ("cnn", "mlp") for s in ("", "_cp")]
+    return ft.quantile_frame(base, {n: np.tile(qs * (1 + 0.1 * i), (len(base), 1))
+                                    for i, n in enumerate(names)}, TAUS)  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def synthetic():
+    p = synthetic_panel()
+    return p, synthetic_grids(p), None
 
 
 @pytest.fixture(scope="module")
@@ -51,29 +68,25 @@ def parts(synthetic):
     rounds = {s: {t: 20 for t in TAUS} for s in (535, 536)}
     lg, lg_shifts = ft.lgbm_part(p, rounds, "log", _qcfg())
     mp.undo()
-    epochs = {(f"{v}_full_log", s): 3 for v in ("cnn", "mlp") for s in (535, 536)}
-    scales = {"cnn_full_log_qavg": "log", "mlp_full_log_qavg": "raw"}
-    cn, cn_shifts = ft.cnn_part(p, grids, epochs, scales, ccfg)
-    return {"lgbm": lg, "cnn": cn}, pd.concat([lg_shifts, cn_shifts])
+    return {"lgbm": lg, "cnn": fake_cnn_part(p)}, lg_shifts
 
 
-def test_parts_predict_every_2024_row_with_ordered_quantiles(synthetic, parts):
-    p, _, _ = synthetic
+def check_part(df, p, names):
+    """Every 2024 row, in panel order, with finite ordered quantiles in [0, 1]."""
     test = p.iloc[time_split(p, final=True).test]
-    (pp, shifts) = parts
-    want = {"lgbm": ["lgbmq_full_log_qavg", "lgbmq_full_log_qavg_cp"],
-            "cnn": ["cnn_full_log_qavg", "cnn_full_log_qavg_cp", "mlp_full_log_qavg",
-                    "mlp_full_log_qavg_cp"]}  # fmt: skip
-    for part, names in want.items():
-        df = pp[part]
-        assert df["storm_id"].tolist() == test["storm_id"].tolist()
-        assert df["storm_id"].str[:4].eq("2024").all()
-        for n in names:
-            Q = df[[qm.col(n, t) for t in TAUS]].to_numpy()
-            assert np.isfinite(Q).all() and ((Q >= 0) & (Q <= 1)).all()
-            assert (np.diff(Q, axis=1) >= 0).all()
-    assert set(shifts["model"]) == {"lgbmq_full_log_qavg", "cnn_full_log_qavg", "mlp_full_log_qavg"}
-    assert shifts.groupby("model")["scale"].first().to_dict()["mlp_full_log_qavg"] == "raw"
+    assert df["storm_id"].tolist() == test["storm_id"].tolist()
+    assert df["storm_id"].str[:4].eq("2024").all()
+    for n in names:
+        Q = df[[qm.col(n, t) for t in TAUS]].to_numpy()
+        assert np.isfinite(Q).all() and ((Q >= 0) & (Q <= 1)).all()
+        assert (np.diff(Q, axis=1) >= 0).all()
+
+
+def test_lgbm_part_predicts_every_2024_row_with_ordered_quantiles(synthetic, parts):
+    p, _, _ = synthetic
+    pp, shifts = parts
+    check_part(pp["lgbm"], p, ["lgbmq_full_log_qavg", "lgbmq_full_log_qavg_cp"])
+    assert set(shifts["model"]) == {"lgbmq_full_log_qavg"} and set(shifts["scale"]) == {"log"}
 
 
 def test_conformal_shifts_come_from_2019_2023_only(synthetic, parts):
@@ -88,7 +101,7 @@ def test_conformal_shifts_come_from_2019_2023_only(synthetic, parts):
     rounds = {s: {t: 20 for t in TAUS} for s in (535, 536)}
     _, s2 = ft.lgbm_part(q, rounds, "log", _qcfg())
     mp.undo()
-    s1 = parts[1][parts[1]["model"] == "lgbmq_full_log_qavg"]
+    s1 = parts[1]
     assert np.allclose(s1["shift"].to_numpy(), s2["shift"].to_numpy())
 
 

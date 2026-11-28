@@ -6,8 +6,9 @@ setup:            ## install env + git hooks
 	uv sync
 	uv run pre-commit install
 
-test:             ## run the test suite
+test:             ## run the test suite (PyTorch tests in a second process: tests/conftest.py)
 	uv run pytest -q
+	OUTAGE_TORCH_TESTS=1 uv run pytest -q tests/torch
 
 lint:
 	uv run ruff check src tests scripts
