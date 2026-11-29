@@ -12,6 +12,46 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-28 — Phase 4 2024 results (official run, `copula_final_summary_test.parquet`)
+237 storms of 2024 with 2+ counties (35,574 county pairs). Refit on 2019-2023: decay
+0.46 exp(-d / 115 km), the same as on 2019-2022 (0.46, 116 km); leave-one-year-out gains per
+storm: one shared correlation 0.69, decay 1.06, decay with floor 1.06, size floor 1.07.
+**The numbers to report (chosen `exp_decay` vs independence, paired storm bootstrap):**
+
+| score | 2023 | 2024 |
+|---|---|---|
+| variogram (choice metric) | -6.8% clear | **-2.8% clear** |
+| energy | -2.2% clear | **-0.7% clear** |
+| regional-total CRPS | -5.5% clear | **-4.5% clear** |
+| variogram, top decile of storms | +2.0% worse, clear | +3.5% worse, clear |
+| energy, top decile | +0.9% worse, clear | +1.1% worse, clear |
+| regional total, top decile | -2.2% not clear | -1.7% not clear |
+
+- **The exit claim holds on 2024:** the copula's scenarios beat independence on every
+  whole-storm score; the regional-total gain barely shrinks (-5.5% -> -4.5%), the pattern gain
+  (variogram) shrinks by more than half. On the largest storms the copula is still worse than
+  independence on the pattern scores, both years.
+- **Verdicts 2023 -> 2024:** 90 compared, 59 same, 31 changed, **0 reversed**. Of the 31, 29 go
+  from clear to not clear (small structure-vs-structure differences, and one shared correlation
+  vs independence on the energy score, -1.6% -> -0.5%). Two go from not clear to clear: decay
+  with floor beats plain decay on the regional total (-0.14%, negligible), and **on the largest
+  storms' regional total, one shared correlation beats decay** (decay +1.4% vs it): the
+  storm-wide surprise of big storms again.
+- **The 2023 choice would stand on 2024:** decay beats one shared correlation clearly (-0.7%),
+  neither floor beats decay; the tie rule gives `exp_decay` again.
+- **Marginals unchanged:** county CRPS from scenarios within 0.22-0.23% of the quantile CRPS.
+- **Tail co-occurrence, 2024:** both counties above their own 90% quantile in 5.4% of pairs
+  observed (2023: 4.3%), copula 1.6%, independence 1.0%. Better than independence, far from the
+  observed rate; in 2024 the gap is large at every distance up to 300 km (5-6.5% observed vs
+  1.2-2.3%) and in storms of 21+ counties (6.2-6.7% vs 1.4-1.6%). Phase 3 already saw 2024's
+  bigger outages leave the corrected forecasts short in the upper tail (q95 92.8%); the joint
+  version of that shortfall is bigger, and a copula with fixed marginals cannot remove it.
+- **Report line:** *joining the county forecasts with a distance-decay Gaussian copula improves
+  whole-storm forecasts over treating counties as independent (regional total -4.5%, clear on
+  2024), but on the largest storms it does not, and joint extremes stay under-predicted because
+  the forecasts themselves under-call big storms.* Whether the copula pays off in crew
+  allocation is Phase 6's question (the independence ablation, `Sigma = I`, is kept for it).
+
 ## 2026-11-28 — Phase 4 one-time 2024 test (`evaluation/final_test_copula.py`, `make final-copula`)
 Same protocol as the Phase 2 and 3 tests, decided before 2024 is looked at, run once.
 - **Frozen from 2023:** the chosen structure (`exp_decay`, from `copula_choice_val.parquet`), the
