@@ -12,6 +12,87 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-29 — Phase 6 2024 results (official run, `decision_final_summary_test.parquet`)
+Run once on Chandan's Mac (`make final-decision`). **Rehearsal on the Mac first:** largest
+relative gap in total regret 6.1e-7 vs the stored 2023 files (made in the dev workspace), but 1
+of 1,320 verdicts differed, so the rehearsal stopped with an error as designed; the 2024 run
+went ahead before that was looked at. The verdict: delta = 0.75 sensitivity, budget share 0.25,
+`dist_copula` vs `dist_independent` with recourse; the interval's lower bound is -0.000 in the
+workspace and +0.000 on the Mac, so "no clear difference" became "reference better" on
+rounding. Not in the main run; every other number agrees within 6e-7. Also seen: Wilcoxon
+p-values of near-tied comparisons differ more between the machines (0.075 vs 0.327 in that row),
+because per-storm differences of ~1e-12 count as non-zero on one and as ties on the other. The
+bootstrap verdicts (the declared test) are unaffected beyond that row; read the Wilcoxon p-values
+of near-tied pairs with that caveat (later fix: count |difference| < 1e-9 as a tie).
+
+237 storms of 2024 with 2+ counties (2,900 county rows); Phase 3-5 inputs refitted on
+2019-2023; training constants as on 2023. Every recourse plan converged; smallest raw regret
+-1.5e-11. Total regret, % of the oracle's customer-hours, e = 0.6, `cox_ph`:
+
+| budget share | 0.25 | 0.5 | 1 | 2 | 4 |
+|---|---|---|---|---|---|
+| population | 29.0 | 42.1 | 57.6 | 74.7 | 90.0 |
+| point_lgbm | 19.9 | 28.4 | 38.6 | 49.4 | 60.2 |
+| point_median | 23.1 | 31.3 | 41.1 | 51.9 | 62.8 |
+| dist_independent, pre-positioned | 20.1 | 28.3 | 38.1 | 49.4 | 60.6 |
+| dist_copula, pre-positioned | 20.2 | 28.3 | 38.1 | 49.3 | 60.5 |
+| dist_exact, pre-positioned | 19.4 | 27.4 | 36.8 | 47.7 | 58.6 |
+| wait_and_see (no forecast) | 10.3 | 14.4 | 19.1 | 24.3 | 29.6 |
+| dist_independent, recourse | 10.2 | 14.3 | 18.6 | 23.2 | 27.7 |
+| dist_copula, recourse | 10.2 | 14.1 | 18.3 | 22.9 | 27.1 |
+
+- **1,320 verdicts 2023 -> 2024: 1,042 same, 278 changed, 0 reversed** (main run: 660, 527
+  same, 133 changed, 0 reversed). Changes: 98 not clear -> clear, 29 clear -> not clear, 2 not
+  clear -> reference better, 4 reference better -> not clear.
+- **Forecast vs population:** `point_lgbm` -26% to -36%, now clear in **30/30** (robust).
+- **Pre-positioned, range vs number:** vs `point_lgbm` still **no clear difference in 30/30**
+  (-5.0% to +3.1%). vs `point_median` (same model, uncertainty removed) the distributional plans
+  are now **clearly better in 12/30** (-2.7% to -14.9%), and the gap is largest when crews are
+  scarce: -11% to -15% at budget share 0.25 (clear in all 6), -3% to -5% at share 4 (not clear).
+  So on 2024 the roadmap's "uncertainty matters more when crews are scarce" holds against the
+  forecast's own median, but not against the separately trained point model. The 4 settings
+  where `point_lgbm` beat the distributional plans on 2023 are no longer clear.
+- **Monte Carlo matters more than the copula:** `dist_copula` vs `dist_independent`
+  pre-positioned: -0.4% to +0.7%, no clear difference in 30/30 (the 2023 "clear" edge is gone,
+  consistent with noise). But the noise-free `dist_exact` is clearly better than both sampled
+  versions in 17-18/30 (-2.6% to -4.7%), clearly better than `point_median` in 24/30 (-5% to
+  -18%), and 5.1% better than `point_lgbm` on average (-0.9% to -8.6%; not a declared
+  comparison). 1,000 scenarios leave enough sampling error in each county's average to cost 3-4%
+  regret.
+- **Recourse:** -45% to -62% vs every point policy, **robust 30/30 both years**. Distributional
+  planners hold 88-94% in reserve. vs `wait_and_see`: `dist_copula` clearly better in **15/30**
+  (as on 2023), `dist_independent` in 12/30, never worse; -0.3% to -8.9%; clear at budget shares
+  >= 1 (`cox_ph`) / >= 2 (`lgbm_log`), about 0 when crews are scarce. Same pattern as 2023.
+- **Copula with recourse:** vs independence -0.0% to -2.1%, clear in **10/30** (7/30 on 2023),
+  never clearly worse in the main run. A small but consistent direction in both years; not
+  robust. Sensitivity runs: clear in 3/5 (delta 0.25), 2/5 (delta 0.75), 0/5 fixed budgets.
+- **By storm size** (e = 0.6, share 1): pre-positioned, the distributional plans now beat both
+  point policies on storms with 51+ counties (58.9% vs 62.2% / 60.3%; reversed from 2023) and
+  lose to `point_lgbm` on 2-10 counties (29.1% vs 23.0%; `dist_exact` 24.4%: sampling noise
+  hurts most on small storms). Recourse: 17.6-21.5% in every group.
+- **Sensitivity runs** (e = 0.6, `cox_ph`): same directions. delta 0.25: recourse vs
+  `point_lgbm` -13% to -23% (clear 4/5), vs `wait_and_see` -4.5% to -24% (clear 5/5): when
+  waiting is costly the forecast earns more. delta 0.75: -77% to -81% vs point, -0.0% to -1.9%
+  vs waiting. Observed hours as truth, fixed budgets, own-crew multipliers: no verdict against
+  the distributional plans.
+
+**The numbers to report (2024, e = 0.6, budget share 1, `cox_ph`):** population 57.6%,
+`point_lgbm` 38.6%, `point_median` 41.1%, `dist_copula` pre-positioned 38.1% (`dist_exact`
+36.8%), `wait_and_see` 19.1%, `dist_copula` with recourse **18.3%**.
+
+**Plain-language reading (for the report / team):** on both years, placing crews by a forecast
+beats placing them by county size by about a third. If every crew must be placed before the
+storm, the uncertainty-aware plan is about as good as the best single-number forecast
+(LightGBM) and clearly better than its own median when crews are scarce; computing it without
+sampling noise helps a few percent more. The large gain comes from using the uncertainty to
+decide to wait: holding most crews back and sending them once the damage is known halves the
+excess customer-hours, and the forecast adds up to ~9% on top of a no-forecast hold-back rule
+when crews are plentiful. Modeling which counties are hit together helps slightly (1-2%) and
+only with recourse. 2024 has now been looked at five times (Phases 2-6), each with frozen
+settings.
+
+---
+
 ## 2026-11-29 — Phase 6 decision layer: 2023 results (`evaluation/decision_val.py`, `make decision`)
 229 storms of 2023 with 2+ counties (2,518 county rows). Models fitted on 2019-2022. Training
 constants: own crews restore an outage of 2.83% of customers at the historical pace; 279
