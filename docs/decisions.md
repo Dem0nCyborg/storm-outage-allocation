@@ -12,6 +12,250 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-28 — Phase 4 2024 results (official run, `copula_final_summary_test.parquet`)
+237 storms of 2024 with 2+ counties (35,574 county pairs). Refit on 2019-2023: decay
+0.46 exp(-d / 115 km), the same as on 2019-2022 (0.46, 116 km); leave-one-year-out gains per
+storm: one shared correlation 0.69, decay 1.06, decay with floor 1.06, size floor 1.07.
+**The numbers to report (chosen `exp_decay` vs independence, paired storm bootstrap):**
+
+| score | 2023 | 2024 |
+|---|---|---|
+| variogram (choice metric) | -6.8% clear | **-2.8% clear** |
+| energy | -2.2% clear | **-0.7% clear** |
+| regional-total CRPS | -5.5% clear | **-4.5% clear** |
+| variogram, top decile of storms | +2.0% worse, clear | +3.5% worse, clear |
+| energy, top decile | +0.9% worse, clear | +1.1% worse, clear |
+| regional total, top decile | -2.2% not clear | -1.7% not clear |
+
+- **The exit claim holds on 2024:** the copula's scenarios beat independence on every
+  whole-storm score; the regional-total gain barely shrinks (-5.5% -> -4.5%), the pattern gain
+  (variogram) shrinks by more than half. On the largest storms the copula is still worse than
+  independence on the pattern scores, both years.
+- **Verdicts 2023 -> 2024:** 90 compared, 59 same, 31 changed, **0 reversed**. Of the 31, 29 go
+  from clear to not clear (small structure-vs-structure differences, and one shared correlation
+  vs independence on the energy score, -1.6% -> -0.5%). Two go from not clear to clear: decay
+  with floor beats plain decay on the regional total (-0.14%, negligible), and **on the largest
+  storms' regional total, one shared correlation beats decay** (decay +1.4% vs it): the
+  storm-wide surprise of big storms again.
+- **The 2023 choice would stand on 2024:** decay beats one shared correlation clearly (-0.7%),
+  neither floor beats decay; the tie rule gives `exp_decay` again.
+- **Marginals unchanged:** county CRPS from scenarios within 0.22-0.23% of the quantile CRPS.
+- **Tail co-occurrence, 2024:** both counties above their own 90% quantile in 5.4% of pairs
+  observed (2023: 4.3%), copula 1.6%, independence 1.0%. Better than independence, far from the
+  observed rate; in 2024 the gap is large at every distance up to 300 km (5-6.5% observed vs
+  1.2-2.3%) and in storms of 21+ counties (6.2-6.7% vs 1.4-1.6%). Phase 3 already saw 2024's
+  bigger outages leave the corrected forecasts short in the upper tail (q95 92.8%); the joint
+  version of that shortfall is bigger, and a copula with fixed marginals cannot remove it.
+- **Report line:** *joining the county forecasts with a distance-decay Gaussian copula improves
+  whole-storm forecasts over treating counties as independent (regional total -4.5%, clear on
+  2024), but on the largest storms it does not, and joint extremes stay under-predicted because
+  the forecasts themselves under-call big storms.* Whether the copula pays off in crew
+  allocation is Phase 6's question (the independence ablation, `Sigma = I`, is kept for it).
+
+## 2026-11-28 — Phase 4 one-time 2024 test (`evaluation/final_test_copula.py`, `make final-copula`)
+Same protocol as the Phase 2 and 3 tests, decided before 2024 is looked at, run once.
+- **Frozen from 2023:** the chosen structure (`exp_decay`, from `copula_choice_val.parquet`), the
+  PIT rule (random, 20 draws), the scenarios (1,000, seed 535), the scores and the tie rule. Every
+  frozen file's config hash must match.
+- **Refitted on 2019-2023:** every structure's parameters (and the blend's kappa, leave-one-year-
+  out over five years). Percentiles for 2019-2022 come from the out-of-fold training forecasts as
+  before; for 2023 from the 2023 validation forecasts (trained on 2019-2022, so also
+  out-of-sample). The Phase 3 test refit computed 2019-2023 out-of-fold forecasts internally but
+  did not store them; recomputing them (5 seeds x 5 folds of LightGBM) would change nothing about
+  which outcomes are out-of-sample, so the stored ones are used.
+- **2024 forecasts:** `lgbmq_full_log_qavg_cp` from `quantile_predictions_test.parquet`
+  (Phase 3 test), unchanged; its config hash is checked with the Phase 3 test recipe.
+- **Scored like 2023:** every structure on the 2024 storms with 2+ counties; each comparison
+  bootstrapped over the 2024 storms and set next to its 2023 verdict (changed / reversed).
+- **Rehearsal:** `--rehearse` runs the whole pipeline with 2023 standing in for the test year and
+  writes nothing. It was run in the development workspace before the official run and reproduced
+  the 2023 results exactly (90 of 90 verdicts). No 2024 outcome or score was computed or looked
+  at in the workspace (the 2024 forecast file was opened once, to list its columns); nothing was
+  changed after the rehearsal.
+- The refitted matrices go to `models/copula/fit_final_random.npz` for Phase 6.
+- 2024 is now looked at for the **third** time in total (Phase 2 point models, Phase 3
+  distributions, Phase 4 copula), each with frozen settings.
+
+## 2026-11-28 — Phase 4 step 5: figures and spatial clustering (`viz/copula.py`)
+`make copula` -> `results/figures/copula/`: `copula_scenarios_<storm>.png` (3 largest 2023
+storms), `copula_dependence.png`; `results/metrics/copula_moran_val.parquet`.
+- **Scenario maps:** actual peak and forecast median next to three copula and three independent
+  scenarios. Column k of both rows uses the same normal draws (scenario k of 1,000, the first
+  three, not picked), so the only difference is the correlation. Same fixed bins as every map.
+  By eye, the difference between single copula and independent scenarios is subtle; it shows in
+  the spread of the regional total, printed on the figure (e.g. storm 20230907_03, 82 counties:
+  10-90% range 46k-186k customers with the copula vs 77k-147k independent; actual 251k, above
+  both: the big-storm under-call).
+- **"Looks like a storm", as a number:** Moran's I of the forecast surprises (normal scores)
+  over adjacent counties, for the 72 storms of 2023 with 10+ counties, observed vs the mean over
+  100 scenarios: median observed 0.05, copula 0.03, independence -0.06 (its expected value is
+  -1/(n-1)). Observed clustering exceeds the copula scenarios' average in 50% of storms (as it
+  should if the copula is right) and the independent average in 71%. Report line: *the copula
+  reproduces how clustered the surprises are; independence does not.* Note the observed
+  clustering is mild: much of the spatial pattern of outages is already in the forecasts.
+- **Dependence figure:** (a) correlation of surprises vs distance on 2019-2022 with the fitted
+  decay and the size-floor curves (10 and 138 counties); (b), (c) joint exceedance of the 90%
+  quantile on 2023 by distance and by storm size: observed, copula, independence.
+- Colors: categorical slots 1 and 2 (blue copula, orange independence, validated as a pair);
+  observed in ink. Orange is below 3:1 contrast, so every line is directly labelled and
+  independence is also dashed; the numbers are in the results tables.
+
+## 2026-11-28 — Phase 4 copula steps 3-4: scenarios, 2023 scoring, choice: `exp_decay`
+`evaluation/copula_val.py` (part of `make copula`) -> `copula_scores_val.parquet` (per storm and
+structure), `copula_bootstrap_val.parquet`, `copula_tail_val.parquet`, `copula_choice_val.parquet`.
+- **Scenarios:** 1,000 per storm. A storm's correlated normals are pushed through each county's
+  corrected quantile function (piecewise linear, flat beyond 5% / 99%, as in `crps.py`). The
+  standard normal draws are seeded by the storm id and are the same for every structure (common
+  random numbers), so structures differ by their matrix only, not by Monte Carlo luck.
+  Scenarios are regenerated on demand (deterministic), not stored: 1,000 draws for 2024 alone
+  would be over 10 MB.
+- **2023 forecasts:** the declared model's validation forecasts
+  (`quantile_ensemble_predictions_val.parquet`); the structures fitted on 2019-2022. Scored: the
+  229 storms with 2+ counties (one-county storms get the same forecast from every structure).
+- **Marginals unchanged (check):** each county's CRPS from the scenarios is within 0.17-0.24%
+  of its CRPS from the quantiles for every structure (the Monte Carlo error of 1,000 draws).
+- **Results, each structure vs independence (paired storm bootstrap, 2,000 resamples):**
+
+  | structure | variogram (choice) | energy | regional-total CRPS |
+  |---|---|---|---|
+  | one shared correlation | -5.0% | -1.6% | -5.2% |
+  | **distance decay (chosen)** | **-6.8%** | **-2.2%** | **-5.5%** |
+  | decay with floor (= blend, kappa = inf) | -6.8% | -2.1% | -5.7% |
+  | decay with storm-size floor | -5.6% | -1.8% | -5.5% |
+
+  All clear (every interval below 0). The tie rule: decay beats one shared correlation clearly
+  (-1.9%); neither floor beats decay (both clearly *worse*, +0.04% and +1.2%). **Chosen:
+  `exp_decay`, 0.46 exp(-d / 116 km)**, the same under the midpoint-PIT fit, so the PIT rule
+  does not change the choice.
+- **The largest storms (top decile by customers out, 23 storms):** the copula is clearly
+  *worse* than independence on the variogram (+2.0%) and energy score (+0.9%); the regional
+  total is better but not clearly (-2.2%). The gain is on the typical multi-county storm.
+- **Tail co-occurrence** (both counties above their own 90% quantile, share of pairs): observed
+  4.3%, independence 1.0%, chosen copula 1.6%. Better than independence, as the roadmap asks,
+  but far from the observed rate. Closest at short range (< 50 km: 2.3-2.5% vs 2.7-4.1%).
+  By storm size the gap is in the big storms: 51+ counties 7.9% observed vs 1.4%; storms with
+  up to 20 counties 0.5-0.6% observed, *below* every model's 1.0-2.1%.
+- Roadmap exit item "tail co-occurrence matches history better than independence": met in
+  direction, not in size. Report it that way.
+
+## 2026-11-28 — Phase 4 copula: storm-size floor added after the first 2023 scoring (not chosen)
+**What happened, in order.** The first 2023 scoring (five pre-declared structures) chose
+`exp_decay` but showed two warning signs: on the biggest storms the copula was worse than
+independence, and joint exceedances were 4.3% observed vs 1.6% predicted. To see whether this was
+2023 or the model, the same tail check was run on the **training** percentiles: 3.6% observed vs
+1.5% predicted by the training fit, i.e. the gap is in the training data too.
+**What the training data show** (2019-2022, out-of-fold, `copula_tail_train.parquet`):
+- The marginals are miscalibrated by storm size: share of outcomes above the corrected 90%
+  quantile is 5% in storms of up to 10 counties, 12% at 21-50, 18% at 51+ (25% at 51+ in 2023).
+  The forecast under-calls big storms and over-calls small ones. Storm size is the number of
+  counties in the storm's footprint, which comes from the NOAA reports, so it is not a model
+  input (Phase 2 kept NOAA-derived columns out on purpose).
+- Big storms share a storm-wide surprise: the variance of a storm's mean normal score is
+  n_counties x 1.3-1.6 for storms of up to 10 counties and x 14 for 51+ (1 under independence).
+**What was added:** one structure, `exp_decay_size_floor`: decay plus a storm-wide correlation
+`size_max * n / (n + size_half)` for a storm of n counties (fitted: 0.57 n / (n + 288), i.e.
+~0.02 at 10 counties, ~0.18 at 138). Chosen to address the second point using training data only;
+leave-one-year-out on training it beats plain decay (1.120 vs 1.100 per storm, 3 of 4 years).
+Scoring it uses the storm's county count, which the scenarios need anyway (they are drawn for
+the storm's counties, and Phase 6 allocates crews among the same counties).
+**Outcome on 2023:** clearly worse than plain decay (variogram +1.2%), so the unchanged tie rule
+still picks `exp_decay`; nothing about the final choice was tuned toward 2023. On training it
+lifts the implied joint exceedance in 51+ storms only from 1.3% to 1.8% (observed 4.6%).
+**Why the copula cannot close the gap:** most of it comes from the marginal bias, not from
+dependence. If 18% of each county's outcomes exceed the 90% quantile, independence alone gives
+0.18^2 = 3.2% joint exceedances; a zero-mean copula can make counties move together but cannot
+move a storm's forecasts up. The fix belongs in the marginals (e.g. conformal correction per
+storm-size group, or a storm-extent feature), which would change the declared Phase 3 model.
+Not done here; **future work and a known limitation for Phase 6**: crew totals in big storms
+will be under-called whatever the copula.
+**Alternatives considered:** keep the pre-declared list and report the gap (cleaner protocol,
+but leaves an unexamined model problem); recalibrate the marginals by storm size now (changes
+the declared Phase 3 model and uses a NOAA-derived quantity). The middle option was taken, and
+it is logged here because it departs from "the list does not grow after 2023 is seen".
+
+## 2026-11-28 — Phase 4 copula step 2: correlation structures fitted on 2019-2022
+`make copula` -> `copula_params_train.parquet`, `copula_loyo_train.parquet`,
+`copula_corr_distance_train.parquet`; matrices in `models/copula/fit_train_<tails>.npz`.
+- **Distances:** great-circle between county centroids (`county_ref.parquet`).
+- **Fitting:** exact Gaussian likelihood of each storm's normal scores (1,030 of the 1,039
+  training storms hit 2+ counties), maximized over the structure's parameters (L-BFGS-B, two
+  starting lengths, best kept), averaged over the 20 PIT draws. Reported as the gain over
+  independence per storm. Each structure is also scored leave-one-training-year-out (fit on
+  three years, score the fourth) as a training-side check; the choice is still made on 2023.
+- **Blend:** base pre-declared as `exp_decay_floor` (it nests the other two structured models).
+  The pair estimate is the uncentred correlation of the normal scores over the pair's shared
+  storms (the scores are standard normal by construction). Result projected to the nearest
+  correlation matrix (Higham 2002), eigenvalues floored at 1e-4, so every storm's sub-matrix has
+  a Cholesky factor.
+- **Results (random tails; gain over independence per storm, leave-one-year-out):**
+  one shared correlation rho = 0.19: 0.73 · decay 0.46 exp(-d / 116 km): 1.10 ·
+  decay with floor 0.05 + 0.43 exp(-d / 90 km): 1.10 · blend: kappa = inf, i.e. identical to the
+  decay with floor. Decay beats one shared correlation in each of the four held-out years; the
+  floor adds almost nothing (+0.001 per storm).
+- **The pair-by-pair estimates only hurt out of year**, more so the more weight they get
+  (gain at kappa = 160: 1.06; 40: 0.44; 20: -81; 5: -2,125 per storm). With a median of 13
+  shared storms per pair they are noise; this is the evidence for the structured model.
+- **Correlation of forecast surprises by distance** (pairs in the same storm): 0.31-0.34 within
+  50 km, 0.26 at 75-100 km, 0.20 at 150-200 km, 0.15 at 200-400 km. Report line: *after the
+  forecast, outages in neighbouring counties still move together, with a characteristic length of
+  roughly 90-120 km.* Even adjacent counties correlate only ~0.45 at zero distance (sill < 1).
+- **Observation, not acted on:** the correlation rises again beyond 400 km (0.22-0.25; 4% of
+  pairs). Such pairs occur only in large multi-state storms, which suggests the storm-wide shared
+  surprise is bigger in big storms. A storm-size-dependent floor is not one of the pre-declared
+  structures and is not added after seeing data; future work.
+- **Midpoint sensitivity:** decay lengths 3-5% longer (93 vs 90 km, 122 vs 116 km), parameters
+  within 0.03; under the 10% line, so not flagged. Whether it changes the 2023 choice is checked
+  in the scoring step.
+
+## 2026-11-28 — Phase 4 copula: choices fixed before fitting (`config/models/copula.yaml`)
+Set before any copula is fitted or any 2023 score is seen.
+- **Marginal:** `lgbmq_full_log_qavg_cp`, the declared Phase 3 model. Not switched on the
+  2024 results (the CNN scored slightly better there, not clearly). The CNN can be run through
+  the same pipeline later as a sensitivity check only.
+- **Percentiles (PIT) for fitting come from forecasts that did not see the storm:** the
+  out-of-fold training quantiles (leave-one-year-out over 2019-2022), conformal-corrected on
+  Phase 3's chosen scale (log), with **each year's shift fitted on the other three years**.
+  The stored shifts (fitted on all four years pooled) would let each training outcome take part
+  in its own correction; the leave-one-year-out version is the exact analogue of a new year at
+  prediction time. The code checks that the stored shifts equal the pooled refit, so the two
+  Phase 3 files belong together, and that both carry the current config hash.
+- **Outcomes on a flat part of the forecast** (below the 5% quantile, above the 99%, or on a
+  tie) only pin the percentile to an interval [lo, hi] (the forecast puts 5% / 1% of its mass at
+  its outer quantiles). Default: a uniform draw in [lo, hi], exactly uniform PITs if the
+  forecast is calibrated; the copula fit is repeated over 20 draws and averaged to remove the
+  draw's noise. Sensitivity check: the midpoint; if it changes the chosen structure or moves the
+  fitted decay length by more than 10%, that is reported. These rules affect only *fitting*:
+  the 2023 / 2024 scores compare scenarios with the real outcomes directly.
+  Alternatives considered: extending the tails (would change the declared Phase 3 forecast);
+  writing the intervals into the likelihood as censored data (exact, but slow and complex for
+  ~7% of rows; kept as a fallback if the sensitivity check shows the choice matters).
+- **Correlation structures compared on 2023**, fixed now, in order of simplicity:
+  independence (Sigma = I, the required ablation) -> one correlation shared by all counties of
+  a storm -> exponential decay with distance -> decay with a floor -> blend of the pair-by-pair
+  estimate with the structured one. The list does not grow after 2023 is seen. (One exception,
+  made openly: a storm-size floor was added after the first 2023 scoring, see the entry
+  "storm-size floor" above. It was not chosen.)
+  Why structured first: a storm hits a median of 7 counties; the median county pair shares only
+  13 training storms (10% share 5 or fewer, 28% share 20+), so a 150 x 150 pair-by-pair matrix
+  is mostly noise and not positive definite. Ledoit-Wolf needs complete rows, which storms never
+  give, so it is not used directly.
+- **Choice metric on 2023: the variogram score** (p = 0.5, on `peak_frac`, averaged over the
+  county pairs of each storm, then over storms), the proper score that reacts to which counties
+  move together. The CRPS of the storm's regional total (customers out) is reported next to it as
+  the easy-to-explain number; the energy score is reported but known to be weak at detecting
+  wrong correlation. **Tie rule:** the simplest structure that no more complex one beats clearly
+  (storm bootstrap, 95%) is chosen.
+- Copula settings live in `config/models/copula.yaml`, not `evaluation.yaml`: the Phase 3 files'
+  config hash covers `evaluation.yaml`, and editing it would force `make quantile` / `make cnn`
+  reruns.
+- **Check of the corrected out-of-fold forecasts** (`copula_pit_train.parquet`): pooled over
+  2019-2022 the share below each level matches the level within 0.5 pp (mean gap 0.1 pp); by
+  year the mean gap is 0.7-1.7 pp (55% of 2020's outcomes fall below the forecast median, 45%
+  of 2019's). 5.6% of outcomes fall below the corrected 5% quantile and 1.0% above the 99%: these
+  6.6% get the interval rule above; no ties inside. A year-level drift like this is shared by
+  all counties of a storm, so part of the correlation the copula finds is "this year runs
+  hotter / colder than forecast"; it is present at prediction time too, so it belongs in Sigma.
+
 ## 2026-11-27 — Phase 3 one-time 2024 test (`evaluation/final_test_dist.py`, `make final-dist`)
 Same protocol as the Phase 2 test: decided before 2024 is looked at, run once.
 - **Forecasts tested:** `lgbmq_full_log_qavg_cp` (carried forward), `cnn_full_log_qavg_cp`,
