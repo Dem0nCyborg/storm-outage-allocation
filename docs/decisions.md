@@ -12,6 +12,47 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-29 — Phase 5 2024 results (official run, `restoration_final_summary_test.parquet`)
+Run once on Chandan's Mac (`make final-restoration`), after the rehearsal reproduced 2023
+exactly (57/57 verdicts, largest gap 0) and after the Phase 6 restoration input was fixed
+(entry below, pushed before the run). Refitted on 2019-2023 (5,528 labels) with the frozen
+2023 settings; scored on 2024: 1,184 labels in 186 storms, 1,155 uncensored, 29 censored at
+the next storm.
+
+| model | MAE h 2023 | MAE h 2024 | C-index 2024 | customer-hours bias of the mean, 2024 |
+|---|---|---|---|---|
+| KM median, all | 8.13 | 9.55 | 0.500 | -46% |
+| KM median by size | 7.45 | 8.66 | 0.617 | -18% |
+| Weibull AFT | 7.13 | 8.42 | 0.658 | -20% |
+| **Cox PH (chosen)** | **6.97** | **8.26** | **0.658** | **-20%** |
+| LightGBM log hours | 7.10 | 8.45 | 0.668 | +1% |
+| LightGBM hazard | 6.99 | 8.25 | 0.666 | -26% |
+
+- **The numbers to report:** Cox restoration-time MAE **8.26 h** (2024), C-index **0.658**; vs the
+  overall median **-13.5%** (clear), customer-weighted **-26%** (clear), vs Weibull -1.9%
+  (clear). 2024 restorations ran longer than 2023 (median 6.25h vs 5.5h, mean 11.9h vs 10.3h), so
+  every model's MAE rose.
+- **57 verdicts: 43 same, 14 changed, 0 reversed.** The 2023 choice would stand on 2024:
+  nothing more complex clearly beats Cox. **But Cox's gain over the size table is no longer
+  clear** (-4.5% MAE, -6.4% customer-weighted, both intervals across 0), nor is any other
+  model's. Honest reading: conditioning on the peak's size gets most of the way; the covariates
+  add a little that is clear on 2023 only.
+- New on 2024: the hazard model clearly beats LightGBM log hours (-2.4% MAE); neither differs
+  clearly from Cox.
+- **Post-storm weather:** the tree gains seen on 2023 mostly fade (only LightGBM log's top-peak
+  MAE, -3.0%, stays clear); it still hurts Cox's customer-weighted MAE (+2.4%, clear). The
+  "crews are slower in ongoing weather" effect is weak in these data.
+- **With the Phase 3 forecast median as the peak:** Cox 9.29h (+12%), again close to the overall
+  median: the peak carries most of the skill.
+- **The mean's undercount holds on 2024** and confirms the pre-declared Phase 6 sensitivity:
+  Cox -20% in total customer-hours (by size: -6%, -8%, -9% below 10% of customers; -25% at
+  10-25%; -35% above 25%), LightGBM log +1% overall (+2% to +10% by size, -14% above 25%).
+- Final models (refitted on 2019-2023) for Phase 6: `models/restoration/final_<model>.pkl`
+  (git-ignored, on the Mac). 2024 has now been looked at four times (Phases 2-5), each with
+  frozen settings.
+
+---
+
 ## 2026-11-29 — Phase 6 restoration input fixed before the 2024 restoration test (`config/decision.yaml`)
 Set after the 2023 scoring and **before** `make final-restoration` opens 2024.
 - **Primary:** the declared Phase 5 model, `cox_ph`. Phase 6's damage function adds up
