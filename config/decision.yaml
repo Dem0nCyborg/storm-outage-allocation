@@ -1,11 +1,77 @@
-# Filled in during Phase 6.
-crew_counts: [5, 10, 20, 40, 80]
-elasticity_sweep: [0.4, 0.6, 0.8]
-customers_per_crew: null   # TBD
-min_crews: 0.1
+# Decision layer (Phase 6, roadmap 10). Log any change in docs/decisions.md.
+# Fixed 2026-11-29, before any regret is computed (2023 or 2024).
+#
+# Damage of one county in one scenario (customer-hours lost):
+#   O = peak_frac x county customers          customers out at the peak
+#   h = restoration hours given that peak      Phase 5 model's MEAN (restoration_model below)
+#   r = O / customers_per_crew                 crews the outage needs to restore in h hours
+#   crews at work = L + x + delta * z          L: the county's own crews, x: crews placed before
+#                                              the storm, z: reserve crews sent after the peaks
+#                                              are known (recourse mode only)
+#   hours  = h * (r / crews) ** elasticity     roadmap 10.1: r crews -> the historical pace h
+#   damage = O * hours
+# Every crew number (L, x, z, budget) is in units of customers_per_crew, so allocations and
+# percentage regret do not depend on customers_per_crew; it only gives the fixed-count budgets
+# (`fixed_budgets`) a meaning.
+
+# Own crews: enough to restore an outage of `local_capacity` x the county's customers at the
+# historical pace. `train_median_label` = median peak fraction of the 2019-2022 restoration labels
+# (a typical storm outage), computed from the training rows at run time.
+local_capacity: train_median_label
+local_capacity_sensitivity: [0.5, 2.0]   # multipliers, headline sensitivity
+
+# customers_per_crew: `train_median_storm_20` = the median 2019-2022 storm (2+ counties) needs
+# 20 crews for its actual total customers out. Matters for `fixed_budgets` only.
+customers_per_crew: train_median_storm_20
+
+elasticity_sweep: [0.4, 0.6, 0.8]        # roadmap 10.2: assumed, not estimable from EAGLE-I
+elasticity_main: 0.6                     # the value used by the sensitivity runs
+
+# Budget (mutual-aid crews) per storm. Scaled to the storm: a share `rho` of the crews the storm
+# needs at the Phase 3 forecast median (sum over its counties of median O / customers_per_crew),
+# the same for every policy. Fixed counts (roadmap 10.6) as a secondary run.
+budget_shares: [0.25, 0.5, 1.0, 2.0, 4.0]
+fixed_budgets: [5, 10, 20, 40, 80]
+
+# Recourse mode: crews may be held back and sent once the peaks are known; a held-back crew
+# arrives late and is worth `recourse_value` of a crew placed before the storm.
+recourse_value: 0.5
+recourse_value_sensitivity: [0.25, 0.75]
+
+# Policies, every one through the SAME optimizer (roadmap 10.6); only the forecast differs.
+#   population        every county gets a typical outage (local_capacity x customers)
+#   point_lgbm        Phase 2 LightGBM point forecast (lgbm_full_raw, conditional mean)
+#   point_median      Phase 3 declared forecast, its median only (same model, uncertainty removed)
+#   dist_independent  Phase 3 marginals, independent counties (copula ablation, Sigma = I)
+#   dist_copula       Phase 3 marginals joined by the Phase 4 copula (exp_decay)
+policies: [population, point_lgbm, point_median, dist_independent, dist_copula]
+point_model: lgbm_full_raw
+marginal: lgbmq_full_log_qavg_cp
+copula_structure: exp_decay
+# scenarios: n and seed come from config/models/copula.yaml (1,000 per storm, seed 535)
 
 # Restoration time per county (Phase 5 model, given each scenario's peak). Fixed 2026-11-29,
 # before the 2024 restoration test (docs/decisions.md).
 restoration_model: cox_ph            # declared Phase 5 model
 restoration_summary: mean            # damage sums customers x hours: the mean, not the median
 restoration_sensitivity: lgbm_log    # headline results rerun with this model's mean
+restoration_peak_grid: 41            # hours on a log grid of peaks 1%..100%, interpolated
+
+# Truth: the actual peaks; hours from the restoration model given the actual peak (primary), or
+# the observed restoration hours where an uncensored label exists (sensitivity).
+truth_hours_sensitivity: observed
+
+# Storms with 2+ counties (a one-county storm has nothing to allocate).
+min_counties: 2
+
+# Comparisons, model MINUS reference on total regret (% of the oracle's customer-hours): negative
+# = the first policy is better. Paired storm bootstrap (config/evaluation.yaml) + Wilcoxon
+# signed-rank on per-storm regret (% of oracle).
+comparisons:
+  - [point_lgbm, population]
+  - [point_median, point_lgbm]
+  - [dist_independent, point_median]
+  - [dist_copula, point_median]
+  - [dist_copula, point_lgbm]
+  - [dist_copula, dist_independent]
+size_groups: [2, 11, 51]             # storm size groups by counties: 2-10, 11-50, 51+

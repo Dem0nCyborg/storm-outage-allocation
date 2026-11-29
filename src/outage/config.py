@@ -572,6 +572,64 @@ def load_restoration() -> RestorationModelCfg:
     return RestorationModelCfg(**_read("models/restoration.yaml"))
 
 
+# ---------------- decision.yaml (Phase 6) ----------------
+DECISION_POLICIES = (
+    "population",
+    "point_lgbm",
+    "point_median",
+    "dist_independent",
+    "dist_copula",
+)
+
+
+class DecisionCfg(_Strict):
+    local_capacity: Literal["train_median_label"] | float
+    local_capacity_sensitivity: list[float] = Field(min_length=1)
+    customers_per_crew: Literal["train_median_storm_20"] | float
+    elasticity_sweep: list[float] = Field(min_length=1)
+    elasticity_main: float
+    budget_shares: list[float] = Field(min_length=1)
+    fixed_budgets: list[float] = Field(min_length=1)
+    recourse_value: float = Field(gt=0, lt=1)
+    recourse_value_sensitivity: list[float] = Field(min_length=1)
+    policies: list[Literal[DECISION_POLICIES]] = Field(min_length=2)
+    point_model: str
+    marginal: str
+    copula_structure: str
+    restoration_model: Literal[RESTORATION_MODELS]
+    restoration_summary: Literal["mean"]
+    restoration_sensitivity: Literal[RESTORATION_MODELS]
+    restoration_peak_grid: int = Field(ge=5)
+    truth_hours_sensitivity: Literal["observed"]
+    min_counties: int = Field(ge=2)
+    comparisons: list[tuple[str, str]] = Field(min_length=1)
+    size_groups: list[int] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _check(self) -> DecisionCfg:
+        if any(not 0 < e <= 1 for e in [*self.elasticity_sweep, self.elasticity_main]):
+            raise ValueError("elasticities must lie in (0, 1]")
+        if self.elasticity_main not in self.elasticity_sweep:
+            raise ValueError("elasticity_main must be one of elasticity_sweep")
+        if any(v <= 0 for v in [*self.budget_shares, *self.fixed_budgets]):
+            raise ValueError("budgets must be positive")
+        if any(not 0 < v < 1 for v in self.recourse_value_sensitivity):
+            raise ValueError("recourse values must lie in (0, 1)")
+        if len(set(self.policies)) != len(self.policies):
+            raise ValueError(f"duplicate policies: {self.policies}")
+        for a, b in self.comparisons:
+            if a not in self.policies or b not in self.policies or a == b:
+                raise ValueError(f"bad comparison {a} vs {b}")
+        if not self.marginal.endswith("_cp"):
+            raise ValueError("the decision layer uses the conformal-corrected marginal")
+        return self
+
+
+@lru_cache
+def load_decision() -> DecisionCfg:
+    return DecisionCfg(**_read("decision.yaml"))
+
+
 @lru_cache
 def load_evaluation() -> EvaluationCfg:
     return EvaluationCfg(**_read("evaluation.yaml"))

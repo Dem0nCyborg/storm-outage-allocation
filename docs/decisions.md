@@ -12,6 +12,94 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-29 — Phase 6 decision layer: choices fixed before any regret is computed (`config/decision.yaml`)
+Set before the decision layer is run on any storm. Nothing below is chosen on 2023: 2023 is the
+first look (and the place to find bugs), 2024 is run once at the end with these settings frozen.
+Any change made after the 2023 results are seen is logged here as a deviation.
+
+**Why the roadmap's design was changed (two findings, before any run):**
+1. **Under the roadmap's objective the copula cannot change a decision.** Each county's damage
+   depends only on its own outage and its own crews, and the planner minimizes the *average*
+   over scenarios. The average of a sum is the sum of each county's average, so the best
+   allocation depends only on each county's own forecast distribution, never on which counties
+   are hit together. `dist_copula` and `dist_independent` would place the same crews (up to
+   Monte Carlo noise), and the required ablation would be null by construction, not by evidence.
+   Joint hits can only matter if a decision is made **after** some of the outcome is seen, i.e.
+   with recourse. So the roadmap version is kept as the headline (does a *range* beat a
+   *number*?) and a recourse mode is added where the copula gets a fair test.
+2. **Fixed crew counts and the zero-crew floor.** Storms cover 2 to 138 counties, so 5 or 80
+   crews mean very different scarcity in different storms; and with `min_crews = 0.1` a county
+   with no crews is 10^e times slower than one with a single crew, which makes the damage
+   non-convex once the budget is large and lets the floor drive the result.
+   `customers_per_crew` turned out to be a pure scale factor (it multiplies every county's
+   damage by the same constant), so it cannot set scarcity.
+
+**Damage (customer-hours), one county, one scenario.** O = peak fraction x customers; h = the
+Phase 5 model's mean restoration hours given that peak (`cox_ph`, fixed earlier; sensitivity
+`lgbm_log`); r = O / customers_per_crew crews needed to restore in h hours (roadmap 10.1).
+Crews at work = **L + x + delta z**: L the county's own crews (always there), x mutual-aid crews
+placed before the storm, z reserve crews sent after the peaks are known (recourse mode only).
+hours = h (r / crews)^e, damage = O x hours. Changes from the roadmap:
+- **Own crews L replace `min_crews`.** L is enough to restore an outage of lambda x the county's
+  customers at the historical pace; lambda = median peak fraction of the 2019-2022 restoration
+  labels (2.83%, a typical storm outage). Damage is then smooth and convex in the crews, so the
+  optimum is exact (below). Sensitivity: lambda x 0.5 and x 2.
+- **Crews are continuous** (crew-equivalents), not integers: with budgets scaled to the storm
+  they run from fractions to thousands, and the convex problem then has an exact solution.
+- **Budget scaled to the storm:** a share rho in {0.25, 0.5, 1, 2, 4} of the crews the storm
+  needs at the Phase 3 forecast median, the same budget for every policy. Fixed counts
+  {5, 10, 20, 40, 80} as a secondary run, with customers_per_crew set so the median 2019-2022
+  storm (2+ counties) needs 20 crews for its actual outage (279 customers per crew).
+- Elasticity e in {0.4, 0.6, 0.8} (roadmap 10.2: assumed, swept, said so in the report).
+
+**Optimizer (the same for every policy and the oracle).** Pre-positioned mode: minimize the
+average damage over the policy's scenarios subject to sum x = budget. The objective is
+sum_c a_c (L_c + x_c)^-e with a_c the scenario average of O h r^e, so the optimum is exact
+"water-filling": L_c + x_c = t a_c^(1/(1+e)) wherever x_c > 0, t set by the budget. This
+replaces the roadmap's greedy + local search (an approximation of the same optimum).
+Recourse mode: choose x and a reserve K = budget - sum x; in each scenario the reserve is sent
+where it helps most once the peaks are known (water-filling again, each reserve crew worth
+delta = 0.5 of a crew placed in advance; sensitivity 0.25, 0.75). The planner minimizes the
+average over scenarios of that second-stage damage. This is convex in x; solved with SLSQP and
+exact gradients, started from the pre-positioned optimum and never accepted if worse.
+A one-scenario forecast (point, population) never holds crews back (a late crew is worth less
+and it thinks it knows where they're needed): only a forecast that carries uncertainty can
+value a reserve, and only a joint forecast knows how often counties are hit at the same time.
+
+**Policies (scenarios fed to the optimizer):** `population` (every county a typical outage,
+lambda x customers) · `point_lgbm` (Phase 2 LightGBM `lgbm_full_raw`, the conditional mean) ·
+`point_median` (the declared Phase 3 forecast's median: same model, uncertainty removed) ·
+`dist_independent` (1,000 scenarios from the Phase 3 marginals, Sigma = I: the copula ablation) ·
+`dist_copula` (the same draws through the Phase 4 `exp_decay` copula). Restoration hours for
+every scenario from the same Phase 5 model (interpolated on a 41-point log grid of peaks
+1%-100%, per county-storm row).
+**Oracle (roadmap 10.4):** the same optimizer fed the single true outcome. **Truth:** the actual
+peaks, with hours from the restoration model given the actual peak (primary: the experiment is
+about the outage forecast, restoration is deterministic by design) or the observed hours where
+an uncensored label exists (sensitivity). 2023 runs use models fitted on 2019-2022
+(`train_*.pkl`, `fit_train_random.npz`), 2024 runs the refits on 2019-2023 (`final_*`).
+
+**Metrics.** Regret per storm = damage(policy, truth) - damage(oracle, truth), >= 0 by
+construction (the policy's crews are a feasible choice for the oracle). **Primary: total regret
+as % of the oracle's total customer-hours** over the block's storms with 2+ counties. Also: the
+storm-average of regret % of oracle (every storm counts once); both by storm size (2-10, 11-50,
+51+ counties), storm type and the top decile of storms by actual customers out.
+**Comparisons** (model minus reference): point_lgbm vs population, point_median vs point_lgbm,
+dist_independent vs point_median, dist_copula vs point_median, dist_copula vs point_lgbm,
+dist_copula vs dist_independent; in recourse mode also each policy with vs without recourse.
+Paired storm bootstrap (2,000, 95%) on the primary; paired Wilcoxon signed-rank on per-storm
+regret % (roadmap 11.2).
+
+**What counts as a robust conclusion:** the same clear direction at every elasticity and budget
+share, under both restoration inputs (`cox_ph`, `lgbm_log`; fixed 2026-11-29). A direction that
+holds only for some settings is reported with the settings. Sensitivity runs (lambda,
+observed-hours truth, fixed budgets, delta) are at e = 0.6 with `cox_ph`.
+**Expected before running (said now so it can't be read in later):** in pre-positioned mode
+`dist_copula` and `dist_independent` should differ only by Monte Carlo noise; that is a
+property of the objective, not a finding about the copula.
+
+---
+
 ## 2026-11-29 — Phase 5 2024 results (official run, `restoration_final_summary_test.parquet`)
 Run once on Chandan's Mac (`make final-restoration`), after the rehearsal reproduced 2023
 exactly (57/57 verdicts, largest gap 0) and after the Phase 6 restoration input was fixed
