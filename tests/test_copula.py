@@ -398,17 +398,138 @@ def test_fit_copula_returns_every_configured_structure():
     lat, lon = _grid_counties(n_side=5)
     D = cop.distance_matrix(lat, lon)
     b = _synthetic_blocks(cop.structured_corr(D, "exp_decay", {"sill": 0.5, "length_km": 80}),
-                          n_storms=80, draws=3)  # fmt: skip
+                          n_storms=48, draws=4)  # fmt: skip
     cfg = load_copula()
     fit = cop.fit_copula(b, D, [str(i) for i in range(len(D))], cfg)
     assert set(fit.R) == set(cfg.structures)
     assert list(fit.params["structure"]) == list(cfg.structures)
-    assert np.array_equal(fit.R["independent"], np.eye(len(D)))
-    for R in fit.R.values():
-        np.linalg.cholesky(R)
+    assert np.array_equal(fit.R["independent"].R, np.eye(len(D)))
+    for C in fit.R.values():  # every storm's matrix must have a Cholesky factor
+        for n in (2, 10, len(D)):
+            np.linalg.cholesky(C.sub(np.arange(n)))
     gain = fit.params.set_index("structure")["loyo_loglik_per_storm"]
     assert gain["exp_decay"] > gain["exchangeable"] > 0 == gain["independent"]
     assert fit.params.loc[fit.params.structure == "blend", "kappa"].item() in [
         *cfg.fit.kappa_grid,
         np.inf,
     ]
+
+
+# ================================================================ storm-size floor
+def test_size_floor_grows_with_storm_size_and_stays_positive_definite():
+    lat, lon = _grid_counties(n_side=12)
+    D = cop.distance_matrix(lat, lon)
+    p = {"sill": 0.45, "size_max": 0.54, "length_km": 90.0, "size_half": 250.0}
+    C = cop.structured(D, "exp_decay_size_floor", p)
+    small, big = C.sub(np.arange(3)), C.sub(np.arange(120))
+    base = cop.structured_corr(D, "exp_decay", {"sill": 0.45, "length_km": 90.0})
+    assert small[0, 1] - base[0, 1] == pytest.approx(0.54 * 3 / 253)
+    assert big[0, 1] - base[0, 1] == pytest.approx(0.54 * 120 / 370)
+    assert np.allclose(np.diag(big), 1)
+    np.linalg.cholesky(big)
+    q = cop._unpack("exp_decay_size_floor", [3.0, 3.0, 0.0, 0.0])
+    assert q["sill"] + q["size_max"] < 1
+
+
+def test_fit_recovers_a_storm_size_floor():
+    lat, lon = _grid_counties(n_side=7)
+    D = cop.distance_matrix(lat, lon)
+    true = {"sill": 0.3, "size_max": 0.5, "length_km": 80.0, "size_half": 20.0}
+    C = cop.structured(D, "exp_decay_size_floor", true)
+    rng = np.random.default_rng(21)
+    storms, idx, zs = [], [], []
+    for s in range(300):
+        k = int(rng.choice([3, 5, 30, 45]))
+        ii = np.sort(rng.choice(len(D), size=k, replace=False))
+        zs.append(np.linalg.cholesky(C.sub(ii)) @ rng.standard_normal((k, 3)))
+        storms.append(f"s{s}")
+        idx.append(ii)
+    b = cop.Blocks(storms, np.zeros(300), idx, zs)
+    p, ll = cop.fit_structured(b, D, "exp_decay_size_floor")
+    _, ll_plain = cop.fit_structured(b, D, "exp_decay")
+    assert ll > ll_plain
+    f = lambda q, n: q["size_max"] * n / (n + q["size_half"])  # noqa: E731
+    assert f(p, 45) == pytest.approx(f(true, 45), abs=0.08)
+    assert f(p, 3) < 0.12
+
+
+def test_fits_round_trip_through_the_saved_file(tmp_path):
+    D = cop.distance_matrix(*_grid_counties(n_side=3))
+    R = {"independent": cop.Corr(np.eye(9)),
+         "exp_decay_size_floor": cop.structured(D, "exp_decay_size_floor", {"sill": 0.4,
+             "size_max": 0.3, "length_km": 70.0, "size_half": 10.0})}  # fmt: skip
+    fit = cop.CopulaFit([str(i) for i in range(9)], R, pd.DataFrame(), pd.DataFrame(),
+                        pd.DataFrame())  # fmt: skip
+    path = tmp_path / "fit.npz"
+    cop.save_fit(fit, path, "abc")
+    fips, back = cop.load_fit(path, "abc")
+    assert fips == fit.fips
+    assert np.array_equal(back["exp_decay_size_floor"].sub([0, 4, 8]),
+                          R["exp_decay_size_floor"].sub([0, 4, 8]))  # fmt: skip
+    with pytest.raises(RuntimeError, match="rerun"):
+        cop.load_fit(path, "other")
+    with pytest.raises(FileNotFoundError):
+        cop.load_fit(tmp_path / "none.npz")
+
+
+def test_pair_tail_prob_matches_independence_and_bounds():
+    assert cop.pair_tail_prob(0.0, 0.9) == pytest.approx(0.01, abs=1e-4)
+    assert cop.pair_tail_prob(0.999, 0.9) == pytest.approx(0.1, abs=0.005)
+    p = cop.pair_tail_prob(np.array([0.0, 0.3, 0.6]), 0.9)
+    assert np.all(np.diff(p) > 0)
+
+
+def test_tail_check_counts_pairs_by_storm_size():
+    pits = pd.DataFrame({"storm_id": ["a", "a", "b", "b", "b"], "fips": ["1", "2", "1", "2", "3"],
+                         "lo": [0.95, 0.92, 0.95, 0.2, 0.99]})  # fmt: skip
+    t = cop.tail_check(pits, ["1", "2", "3"], {"independent": np.eye(3)}, 0.9)
+    row = t.set_index("storms_size")
+    assert row.loc["2-5", "n_pairs"] == 4 and row.loc["2-5", "observed"] == pytest.approx(2 / 4)
+    assert row.loc["2-5", "independent"] == pytest.approx(0.01, abs=1e-4)
+
+
+# ================================================================ scenarios
+def test_quantile_values_match_the_crps_quantile_function():
+    rng = np.random.default_rng(31)
+    Q = _forecasts(4, rng)
+    U = rng.random((50, 4))
+    X = cop.quantile_values(Q, TAUS, U)
+    for i in range(4):
+        np.testing.assert_allclose(X[:, i], quantile_function(Q[i : i + 1], TAUS, U[:, i])[0])
+    with pytest.raises(ValueError):
+        cop.quantile_values(Q, TAUS, U[:, :3])
+
+
+def test_scenarios_keep_each_county_forecast_and_follow_the_correlation():
+    rng = np.random.default_rng(32)
+    Q = _forecasts(3, rng)
+    R = np.array([[1, 0.8, 0.0], [0.8, 1, 0.0], [0.0, 0.0, 1.0]])
+    E = cop.normal_draws("20230101_01", 3, 20000, 535)
+    X = cop.sample_storm(Q, TAUS, R, E)
+    for i in range(3):  # each county's draws follow its own forecast
+        for j, t in enumerate(TAUS):
+            assert np.mean(X[:, i] <= Q[i, j]) == pytest.approx(t, abs=0.012)
+    rho = stats.spearmanr(X).statistic
+    assert rho[0, 1] > 0.7 and abs(rho[0, 2]) < 0.03
+    Xi = cop.sample_storm(Q, TAUS, np.eye(3), E)  # independence: the same draws, no mixing
+    assert abs(stats.spearmanr(Xi).statistic[0, 1]) < 0.03
+    np.testing.assert_array_equal(Xi[:, 2], X[:, 2])  # county 3 is uncorrelated in both
+
+
+def test_normal_draws_depend_only_on_the_storm():
+    a = cop.normal_draws("20230101_01", 4, 10, 535)
+    assert np.array_equal(a, cop.normal_draws("20230101_01", 4, 10, 535))
+    assert not np.array_equal(a, cop.normal_draws("20230101_02", 4, 10, 535))
+    assert not np.array_equal(a, cop.normal_draws("20230101_01", 4, 10, 536))
+
+
+def test_storm_scenarios_yields_every_storm_in_fips_order():
+    rng = np.random.default_rng(33)
+    df = pd.DataFrame({"storm_id": ["s2", "s1", "s1", "s2", "s2"],
+                       "fips": ["3", "2", "1", "1", "2"]})  # fmt: skip
+    qc = cop.qcols("m", TAUS)
+    df[qc] = _forecasts(5, rng)
+    out = list(cop.storm_scenarios(df, qc, TAUS, np.eye(3), ["1", "2", "3"], 200, 7))
+    assert [s for s, _, _ in out] == ["s1", "s2"]
+    assert list(df["fips"].to_numpy()[out[1][1]]) == ["1", "2", "3"]
+    assert out[0][2].shape == (200, 2) and out[1][2].shape == (200, 3)

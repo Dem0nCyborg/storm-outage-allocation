@@ -24,7 +24,10 @@ pit:
 # Correlation structures compared on 2023, in order of simplicity. Under the tie rule (below),
 # the simplest structure that no more complex one beats clearly is chosen. `independent` is the
 # required ablation (Sigma = I) and is scored in every comparison.
-structures: [independent, exchangeable, exp_decay, exp_decay_floor, blend]
+# exp_decay_size_floor (decay plus a storm-wide floor that grows with the storm's number of
+# counties) was ADDED after the first 2023 scoring, motivated by a training-data check: see
+# docs/decisions.md, 2026-11-28 "storm-size floor".
+structures: [independent, exchangeable, exp_decay, exp_decay_floor, exp_decay_size_floor, blend]
 
 # Fitting (2019-2022 out-of-fold scores only). Structured models: exact Gaussian likelihood of
 # each storm's scores. The blend shrinks each pair's own estimate toward `blend_base`, by
@@ -36,6 +39,13 @@ fit:
   min_eig: 1.0e-4          # eigenvalue floor after the nearest-correlation projection
   distance_bins_km: [0, 25, 50, 75, 100, 150, 200, 300, 400, 600, 1000]
 
+# Scenarios: n draws per storm. Every structure gets the same standard normal draws for a storm
+# (seeded by the storm id), so structures differ only by their matrix, not by Monte Carlo luck.
+scenarios:
+  n: 1000
+  seed: 535
+
 selection:
   primary: variogram   # variogram score, p = 0.5, averaged over the county pairs of each storm
   variogram_p: 0.5
+  tail_level: 0.9      # tail co-occurrence: both counties above their own forecast's 90% quantile

@@ -65,8 +65,9 @@ cnn:              ## Phase 3 CNN on weather patches vs the same network without 
 final-dist:       ## ONE-TIME 2024 test of the Phase 3 forecasts (after `make quantile` and `make cnn`; ~15 min)
 	$(PY) -m outage.evaluation.final_test_dist $(ARGS)
 
-copula:           ## Phase 4 Gaussian copula over counties (after `make quantile`)
+copula:           ## Phase 4 Gaussian copula: fit on 2019-2022, score and choose on 2023 (after `make quantile`; ~1 min)
 	$(PY) -m outage.models.copula
+	$(PY) -m outage.evaluation.copula_val
 
 eval:             ## storm bootstrap + robustness reruns on 2023 (`make eval ARGS=--quick` skips robustness)
 	$(PY) scripts/run_experiment.py $(ARGS)

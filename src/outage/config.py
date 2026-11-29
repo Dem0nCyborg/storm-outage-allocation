@@ -415,7 +415,14 @@ def load_cnn() -> CnnCfg:
 
 
 # ---------------- models/copula.yaml (Phase 4) ----------------
-COPULA_STRUCTURES = ("independent", "exchangeable", "exp_decay", "exp_decay_floor", "blend")
+COPULA_STRUCTURES = (
+    "independent",
+    "exchangeable",
+    "exp_decay",
+    "exp_decay_floor",
+    "exp_decay_size_floor",
+    "blend",
+)
 
 
 class CopulaPitCfg(_Strict):
@@ -425,9 +432,15 @@ class CopulaPitCfg(_Strict):
     seed: int
 
 
+class CopulaScenarioCfg(_Strict):
+    n: int = Field(ge=100)
+    seed: int
+
+
 class CopulaSelectionCfg(_Strict):
-    primary: Literal["variogram", "regional_total_crps", "energy"]
+    primary: Literal["variogram", "total_crps", "energy"]
     variogram_p: float = Field(gt=0, le=2)
+    tail_level: float = Field(gt=0.5, lt=1)
 
 
 class CopulaFitCfg(_Strict):
@@ -450,6 +463,7 @@ class CopulaCfg(_Strict):
     marginal: str
     pit: CopulaPitCfg
     fit: CopulaFitCfg
+    scenarios: CopulaScenarioCfg
     structures: list[Literal[COPULA_STRUCTURES]] = Field(min_length=2)
     selection: CopulaSelectionCfg
 

@@ -12,6 +12,79 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-28 — Phase 4 copula steps 3-4: scenarios, 2023 scoring, choice: `exp_decay`
+`evaluation/copula_val.py` (part of `make copula`) -> `copula_scores_val.parquet` (per storm and
+structure), `copula_bootstrap_val.parquet`, `copula_tail_val.parquet`, `copula_choice_val.parquet`.
+- **Scenarios:** 1,000 per storm. A storm's correlated normals are pushed through each county's
+  corrected quantile function (piecewise linear, flat beyond 5% / 99%, as in `crps.py`). The
+  standard normal draws are seeded by the storm id and are the same for every structure (common
+  random numbers), so structures differ by their matrix only, not by Monte Carlo luck.
+  Scenarios are regenerated on demand (deterministic), not stored: 1,000 draws for 2024 alone
+  would be over 10 MB.
+- **2023 forecasts:** the declared model's validation forecasts
+  (`quantile_ensemble_predictions_val.parquet`); the structures fitted on 2019-2022. Scored: the
+  229 storms with 2+ counties (one-county storms get the same forecast from every structure).
+- **Marginals unchanged (check):** each county's CRPS from the scenarios is within 0.17-0.24%
+  of its CRPS from the quantiles for every structure (the Monte Carlo error of 1,000 draws).
+- **Results, each structure vs independence (paired storm bootstrap, 2,000 resamples):**
+
+  | structure | variogram (choice) | energy | regional-total CRPS |
+  |---|---|---|---|
+  | one shared correlation | -5.0% | -1.6% | -5.2% |
+  | **distance decay (chosen)** | **-6.8%** | **-2.2%** | **-5.5%** |
+  | decay with floor (= blend, kappa = inf) | -6.8% | -2.1% | -5.7% |
+  | decay with storm-size floor | -5.6% | -1.8% | -5.5% |
+
+  All clear (every interval below 0). The tie rule: decay beats one shared correlation clearly
+  (-1.9%); neither floor beats decay (both clearly *worse*, +0.04% and +1.2%). **Chosen:
+  `exp_decay`, 0.46 exp(-d / 116 km)**, the same under the midpoint-PIT fit, so the PIT rule
+  does not change the choice.
+- **The largest storms (top decile by customers out, 23 storms):** the copula is clearly
+  *worse* than independence on the variogram (+2.0%) and energy score (+0.9%); the regional
+  total is better but not clearly (-2.2%). The gain is on the typical multi-county storm.
+- **Tail co-occurrence** (both counties above their own 90% quantile, share of pairs): observed
+  4.3%, independence 1.0%, chosen copula 1.6%. Better than independence, as the roadmap asks,
+  but far from the observed rate. Closest at short range (< 50 km: 2.3-2.5% vs 2.7-4.1%).
+  By storm size the gap is in the big storms: 51+ counties 7.9% observed vs 1.4%; storms with
+  up to 20 counties 0.5-0.6% observed, *below* every model's 1.0-2.1%.
+- Roadmap exit item "tail co-occurrence matches history better than independence": met in
+  direction, not in size. Report it that way.
+
+## 2026-11-28 — Phase 4 copula: storm-size floor added after the first 2023 scoring (not chosen)
+**What happened, in order.** The first 2023 scoring (five pre-declared structures) chose
+`exp_decay` but showed two warning signs: on the biggest storms the copula was worse than
+independence, and joint exceedances were 4.3% observed vs 1.6% predicted. To see whether this was
+2023 or the model, the same tail check was run on the **training** percentiles: 3.6% observed vs
+1.5% predicted by the training fit, i.e. the gap is in the training data too.
+**What the training data show** (2019-2022, out-of-fold, `copula_tail_train.parquet`):
+- The marginals are miscalibrated by storm size: share of outcomes above the corrected 90%
+  quantile is 5% in storms of up to 10 counties, 12% at 21-50, 18% at 51+ (25% at 51+ in 2023).
+  The forecast under-calls big storms and over-calls small ones. Storm size is the number of
+  counties in the storm's footprint, which comes from the NOAA reports, so it is not a model
+  input (Phase 2 kept NOAA-derived columns out on purpose).
+- Big storms share a storm-wide surprise: the variance of a storm's mean normal score is
+  n_counties x 1.3-1.6 for storms of up to 10 counties and x 14 for 51+ (1 under independence).
+**What was added:** one structure, `exp_decay_size_floor`: decay plus a storm-wide correlation
+`size_max * n / (n + size_half)` for a storm of n counties (fitted: 0.57 n / (n + 288), i.e.
+~0.02 at 10 counties, ~0.18 at 138). Chosen to address the second point using training data only;
+leave-one-year-out on training it beats plain decay (1.120 vs 1.100 per storm, 3 of 4 years).
+Scoring it uses the storm's county count, which the scenarios need anyway (they are drawn for
+the storm's counties, and Phase 6 allocates crews among the same counties).
+**Outcome on 2023:** clearly worse than plain decay (variogram +1.2%), so the unchanged tie rule
+still picks `exp_decay`; nothing about the final choice was tuned toward 2023. On training it
+lifts the implied joint exceedance in 51+ storms only from 1.3% to 1.8% (observed 4.6%).
+**Why the copula cannot close the gap:** most of it comes from the marginal bias, not from
+dependence. If 18% of each county's outcomes exceed the 90% quantile, independence alone gives
+0.18^2 = 3.2% joint exceedances; a zero-mean copula can make counties move together but cannot
+move a storm's forecasts up. The fix belongs in the marginals (e.g. conformal correction per
+storm-size group, or a storm-extent feature), which would change the declared Phase 3 model.
+Not done here; **future work and a known limitation for Phase 6**: crew totals in big storms
+will be under-called whatever the copula.
+**Alternatives considered:** keep the pre-declared list and report the gap (cleaner protocol,
+but leaves an unexamined model problem); recalibrate the marginals by storm size now (changes
+the declared Phase 3 model and uses a NOAA-derived quantity). The middle option was taken, and
+it is logged here because it departs from "the list does not grow after 2023 is seen".
+
 ## 2026-11-28 — Phase 4 copula step 2: correlation structures fitted on 2019-2022
 `make copula` -> `copula_params_train.parquet`, `copula_loyo_train.parquet`,
 `copula_corr_distance_train.parquet`; matrices in `models/copula/fit_train_<tails>.npz`.
@@ -71,7 +144,9 @@ Set before any copula is fitted or any 2023 score is seen.
 - **Correlation structures compared on 2023**, fixed now, in order of simplicity:
   independence (Sigma = I, the required ablation) -> one correlation shared by all counties of
   a storm -> exponential decay with distance -> decay with a floor -> blend of the pair-by-pair
-  estimate with the structured one. The list does not grow after 2023 is seen.
+  estimate with the structured one. The list does not grow after 2023 is seen. (One exception,
+  made openly: a storm-size floor was added after the first 2023 scoring, see the entry
+  "storm-size floor" above. It was not chosen.)
   Why structured first: a storm hits a median of 7 counties; the median county pair shares only
   13 training storms (10% share 5 or fewer, 28% share 20+), so a 150 x 150 pair-by-pair matrix
   is mostly noise and not positive definite. Ledoit-Wolf needs complete rows, which storms never
