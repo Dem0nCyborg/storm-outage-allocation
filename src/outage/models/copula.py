@@ -665,6 +665,14 @@ def check_hash(df: pd.DataFrame, what: str) -> None:
                            "rerun `make quantile`")  # fmt: skip
 
 
+def check_hash_as(df: pd.DataFrame, expected: str, what: str) -> None:
+    """Refuse a Phase 4 results file written under another copula config."""
+    got = set(df["config_hash"])
+    if got != {expected}:
+        raise RuntimeError(f"{what} has config hash {sorted(got)}, current is {expected}: "
+                           "rerun `make copula`")  # fmt: skip
+
+
 def county_distances() -> tuple[list[str], np.ndarray]:
     """Study counties in FIPS order and their centroid distances (km)."""
     ref = pd.read_parquet(paths.COUNTY_REF).sort_values("fips").reset_index(drop=True)

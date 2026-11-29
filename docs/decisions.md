@@ -12,6 +12,54 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-28 — Phase 4 one-time 2024 test (`evaluation/final_test_copula.py`, `make final-copula`)
+Same protocol as the Phase 2 and 3 tests, decided before 2024 is looked at, run once.
+- **Frozen from 2023:** the chosen structure (`exp_decay`, from `copula_choice_val.parquet`), the
+  PIT rule (random, 20 draws), the scenarios (1,000, seed 535), the scores and the tie rule. Every
+  frozen file's config hash must match.
+- **Refitted on 2019-2023:** every structure's parameters (and the blend's kappa, leave-one-year-
+  out over five years). Percentiles for 2019-2022 come from the out-of-fold training forecasts as
+  before; for 2023 from the 2023 validation forecasts (trained on 2019-2022, so also
+  out-of-sample). The Phase 3 test refit computed 2019-2023 out-of-fold forecasts internally but
+  did not store them; recomputing them (5 seeds x 5 folds of LightGBM) would change nothing about
+  which outcomes are out-of-sample, so the stored ones are used.
+- **2024 forecasts:** `lgbmq_full_log_qavg_cp` from `quantile_predictions_test.parquet`
+  (Phase 3 test), unchanged; its config hash is checked with the Phase 3 test recipe.
+- **Scored like 2023:** every structure on the 2024 storms with 2+ counties; each comparison
+  bootstrapped over the 2024 storms and set next to its 2023 verdict (changed / reversed).
+- **Rehearsal:** `--rehearse` runs the whole pipeline with 2023 standing in for the test year and
+  writes nothing. It was run in the development workspace before the official run and reproduced
+  the 2023 results exactly (90 of 90 verdicts). No 2024 outcome or score was computed or looked
+  at in the workspace (the 2024 forecast file was opened once, to list its columns); nothing was
+  changed after the rehearsal.
+- The refitted matrices go to `models/copula/fit_final_random.npz` for Phase 6.
+- 2024 is now looked at for the **third** time in total (Phase 2 point models, Phase 3
+  distributions, Phase 4 copula), each with frozen settings.
+
+## 2026-11-28 — Phase 4 step 5: figures and spatial clustering (`viz/copula.py`)
+`make copula` -> `results/figures/copula/`: `copula_scenarios_<storm>.png` (3 largest 2023
+storms), `copula_dependence.png`; `results/metrics/copula_moran_val.parquet`.
+- **Scenario maps:** actual peak and forecast median next to three copula and three independent
+  scenarios. Column k of both rows uses the same normal draws (scenario k of 1,000, the first
+  three, not picked), so the only difference is the correlation. Same fixed bins as every map.
+  By eye, the difference between single copula and independent scenarios is subtle; it shows in
+  the spread of the regional total, printed on the figure (e.g. storm 20230907_03, 82 counties:
+  10-90% range 46k-186k customers with the copula vs 77k-147k independent; actual 251k, above
+  both: the big-storm under-call).
+- **"Looks like a storm", as a number:** Moran's I of the forecast surprises (normal scores)
+  over adjacent counties, for the 72 storms of 2023 with 10+ counties, observed vs the mean over
+  100 scenarios: median observed 0.05, copula 0.03, independence -0.06 (its expected value is
+  -1/(n-1)). Observed clustering exceeds the copula scenarios' average in 50% of storms (as it
+  should if the copula is right) and the independent average in 71%. Report line: *the copula
+  reproduces how clustered the surprises are; independence does not.* Note the observed
+  clustering is mild: much of the spatial pattern of outages is already in the forecasts.
+- **Dependence figure:** (a) correlation of surprises vs distance on 2019-2022 with the fitted
+  decay and the size-floor curves (10 and 138 counties); (b), (c) joint exceedance of the 90%
+  quantile on 2023 by distance and by storm size: observed, copula, independence.
+- Colors: categorical slots 1 and 2 (blue copula, orange independence, validated as a pair);
+  observed in ink. Orange is below 3:1 contrast, so every line is directly labelled and
+  independence is also dashed; the numbers are in the results tables.
+
 ## 2026-11-28 — Phase 4 copula steps 3-4: scenarios, 2023 scoring, choice: `exp_decay`
 `evaluation/copula_val.py` (part of `make copula`) -> `copula_scores_val.parquet` (per storm and
 structure), `copula_bootstrap_val.parquet`, `copula_tail_val.parquet`, `copula_choice_val.parquet`.

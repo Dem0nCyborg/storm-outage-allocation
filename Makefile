@@ -1,4 +1,4 @@
-.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan era5 era5-plan grids train quantile cnn final-dist copula eval figures all app
+.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan era5 era5-plan grids train quantile cnn final-dist copula final-copula eval figures all app
 
 PY := uv run python
 
@@ -65,9 +65,13 @@ cnn:              ## Phase 3 CNN on weather patches vs the same network without 
 final-dist:       ## ONE-TIME 2024 test of the Phase 3 forecasts (after `make quantile` and `make cnn`; ~15 min)
 	$(PY) -m outage.evaluation.final_test_dist $(ARGS)
 
-copula:           ## Phase 4 Gaussian copula: fit on 2019-2022, score and choose on 2023 (after `make quantile`; ~1 min)
+copula:           ## Phase 4 Gaussian copula: fit on 2019-2022, score and choose on 2023, figures (after `make quantile`; ~1.5 min)
 	$(PY) -m outage.models.copula
 	$(PY) -m outage.evaluation.copula_val
+	$(PY) -m outage.viz.copula
+
+final-copula:     ## ONE-TIME 2024 test of the Phase 4 copula (after `make copula` and `make final-dist`; ~3 min)
+	$(PY) -m outage.evaluation.final_test_copula $(ARGS)
 
 eval:             ## storm bootstrap + robustness reruns on 2023 (`make eval ARGS=--quick` skips robustness)
 	$(PY) scripts/run_experiment.py $(ARGS)
