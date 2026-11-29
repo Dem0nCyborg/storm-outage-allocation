@@ -3,3 +3,9 @@ crew_counts: [5, 10, 20, 40, 80]
 elasticity_sweep: [0.4, 0.6, 0.8]
 customers_per_crew: null   # TBD
 min_crews: 0.1
+
+# Restoration time per county (Phase 5 model, given each scenario's peak). Fixed 2026-11-29,
+# before the 2024 restoration test (docs/decisions.md).
+restoration_model: cox_ph            # declared Phase 5 model
+restoration_summary: mean            # damage sums customers x hours: the mean, not the median
+restoration_sensitivity: lgbm_log    # headline results rerun with this model's mean

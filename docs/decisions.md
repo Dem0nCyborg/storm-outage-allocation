@@ -12,6 +12,26 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-29 — Phase 6 restoration input fixed before the 2024 restoration test (`config/decision.yaml`)
+Set after the 2023 scoring and **before** `make final-restoration` opens 2024.
+- **Primary:** the declared Phase 5 model, `cox_ph`. Phase 6's damage function adds up
+  customers x hours, so each county's base restoration time is the model's **mean** (restricted to
+  168h) given that scenario's peak, not the median. The median is what the Phase 5 MAE scores;
+  the mean is what an expected customer-hours objective needs.
+- **Pre-declared sensitivity:** on 2023, Cox's mean undercounts customer-hours (-27% overall,
+  -40% above 25% of customers out), while `lgbm_log` with its smearing factor is within +2%.
+  The headline Phase 6 results (regret by policy, regret vs crew count, at every elasticity) are
+  rerun with `lgbm_log`'s mean in place of Cox's. A conclusion is reported as robust only if it
+  holds under both; if they disagree, both are reported.
+- Why not switch the Phase 5 model: it was chosen on 2023 MAE under a rule fixed in advance;
+  choosing again on a metric looked at afterwards would be tuning on 2023. Both restoration
+  inputs give every policy and the oracle the same hours, so the comparison between policies
+  stays controlled (roadmap 10.6) in each run.
+- The 2024 test reports MAE, C-index and the mean's bias for every candidate, so both inputs
+  have a 2024 check before Phase 6 uses them.
+
+---
+
 ## 2026-11-28 — Phase 5 restoration: 2023 scores and choice: `cox_ph` (`evaluation/restoration_val.py`)
 Fitted on 2019-2022 (4,584 labels, 61 censored: 60 at the next storm, 1 at 168h), scored on
 2023 (944 labels in 176 storms; 930 uncensored, 14 censored at the next storm). All post-storm
