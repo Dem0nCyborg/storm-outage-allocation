@@ -579,7 +579,13 @@ DECISION_POLICIES = (
     "point_median",
     "dist_independent",
     "dist_copula",
+    "dist_exact",
+    "wait_and_see",
 )
+# added after the first 2023 look (docs/decisions.md 2026-11-29, deviation): a diagnostic and a
+# reference rule. dist_exact runs in pre-positioned mode only, wait_and_see in recourse mode only.
+PREPOSITIONED_ONLY = ("dist_exact",)
+RECOURSE_ONLY = ("wait_and_see",)
 
 
 class DecisionCfg(_Strict):
@@ -603,6 +609,7 @@ class DecisionCfg(_Strict):
     truth_hours_sensitivity: Literal["observed"]
     min_counties: int = Field(ge=2)
     comparisons: list[tuple[str, str]] = Field(min_length=1)
+    exact_quadrature_points: int = Field(ge=100)
     size_groups: list[int] = Field(min_length=1)
 
     @model_validator(mode="after")

@@ -44,7 +44,15 @@ recourse_value_sensitivity: [0.25, 0.75]
 #   point_median      Phase 3 declared forecast, its median only (same model, uncertainty removed)
 #   dist_independent  Phase 3 marginals, independent counties (copula ablation, Sigma = I)
 #   dist_copula       Phase 3 marginals joined by the Phase 4 copula (exp_decay)
-policies: [population, point_lgbm, point_median, dist_independent, dist_copula]
+#   --- added after the first 2023 look (decisions.md 2026-11-29, logged deviation) ---
+#   dist_exact        pre-positioned only: the Phase 3 marginals' exact averages (quadrature over
+#                     each county's quantile function, no sampling): the limit both dist_*
+#                     policies reach with infinitely many scenarios. Diagnostic of Monte Carlo
+#                     noise in the copula-vs-independent comparison.
+#   wait_and_see      recourse only: every crew held back and sent once the peaks are known; needs
+#                     no forecast. Reference rule: how much of the recourse gain is the forecast's?
+policies: [population, point_lgbm, point_median, dist_independent, dist_copula, dist_exact,
+           wait_and_see]
 point_model: lgbm_full_raw
 marginal: lgbmq_full_log_qavg_cp
 copula_structure: exp_decay
@@ -74,4 +82,11 @@ comparisons:
   - [dist_copula, point_median]
   - [dist_copula, point_lgbm]
   - [dist_copula, dist_independent]
+  # added after the first 2023 look (logged deviation):
+  - [dist_exact, dist_independent]
+  - [dist_exact, dist_copula]
+  - [dist_exact, point_median]
+  - [dist_independent, wait_and_see]
+  - [dist_copula, wait_and_see]
+exact_quadrature_points: 4000        # dist_exact: midpoints of [0, 1] in percentile
 size_groups: [2, 11, 51]             # storm size groups by counties: 2-10, 11-50, 51+
