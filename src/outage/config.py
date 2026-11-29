@@ -493,6 +493,85 @@ def load_copula() -> CopulaCfg:
     return CopulaCfg(**_read("models/copula.yaml"))
 
 
+# ---------------- models/restoration.yaml ----------------
+RESTORATION_MODELS = (
+    "median_all",
+    "median_by_size",
+    "weibull_aft",
+    "cox_ph",
+    "lgbm_log",
+    "lgbm_hazard",
+)
+
+
+class RestorationLabelCfg(_Strict):
+    censor_at_next_storm: bool
+    censor_at_block_boundary: bool
+    min_followup_hours: float = Field(ge=0)
+
+
+class RestorationFeaturesCfg(_Strict):
+    base_set: str
+    post_start_h: float = Field(ge=0)
+    post_end_h: float = Field(gt=0)
+    history_years: int = Field(ge=1)
+    ablation: Literal["no_post"]
+
+    @model_validator(mode="after")
+    def _window(self) -> RestorationFeaturesCfg:
+        if self.post_end_h <= self.post_start_h:
+            raise ValueError("post_end_h must be after post_start_h")
+        return self
+
+
+class RestorationLinearCfg(_Strict):
+    penalizer_grid: list[float] = Field(min_length=1)
+
+
+class RestorationHazardCfg(_Strict):
+    bin_edges_h: list[float] = Field(min_length=3)
+
+    @model_validator(mode="after")
+    def _edges(self) -> RestorationHazardCfg:
+        e = self.bin_edges_h
+        if e[0] != 0 or any(y <= x for x, y in zip(e, e[1:], strict=False)):
+            raise ValueError(f"hazard bin edges must start at 0 and increase: {e}")
+        return self
+
+
+class RestorationSelectionCfg(_Strict):
+    primary: Literal["mae_hours"]
+
+
+class RestorationModelCfg(_Strict):
+    label: RestorationLabelCfg
+    features: RestorationFeaturesCfg
+    size_bins: list[float] = Field(min_length=2)
+    models: list[Literal[RESTORATION_MODELS]] = Field(min_length=2)
+    linear: RestorationLinearCfg
+    hazard: RestorationHazardCfg
+    selection: RestorationSelectionCfg
+
+    @model_validator(mode="after")
+    def _check(self) -> RestorationModelCfg:
+        if len(set(self.models)) != len(self.models):
+            raise ValueError(f"duplicate restoration models: {self.models}")
+        order = [RESTORATION_MODELS.index(m) for m in self.models]
+        if order != sorted(order):
+            raise ValueError(f"models must be in order of simplicity: {RESTORATION_MODELS}")
+        b = self.size_bins
+        if any(y <= x for x, y in zip(b, b[1:], strict=False)):
+            raise ValueError(f"size bins must increase: {b}")
+        if self.hazard.bin_edges_h[-1] < 168:
+            raise ValueError("the last hazard bin edge must reach the 168h censoring horizon")
+        return self
+
+
+@lru_cache
+def load_restoration() -> RestorationModelCfg:
+    return RestorationModelCfg(**_read("models/restoration.yaml"))
+
+
 @lru_cache
 def load_evaluation() -> EvaluationCfg:
     return EvaluationCfg(**_read("evaluation.yaml"))

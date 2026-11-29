@@ -12,6 +12,151 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-29 — Phase 5 2024 results (official run, `restoration_final_summary_test.parquet`)
+Run once on Chandan's Mac (`make final-restoration`), after the rehearsal reproduced 2023
+exactly (57/57 verdicts, largest gap 0) and after the Phase 6 restoration input was fixed
+(entry below, pushed before the run). Refitted on 2019-2023 (5,528 labels) with the frozen
+2023 settings; scored on 2024: 1,184 labels in 186 storms, 1,155 uncensored, 29 censored at
+the next storm.
+
+| model | MAE h 2023 | MAE h 2024 | C-index 2024 | customer-hours bias of the mean, 2024 |
+|---|---|---|---|---|
+| KM median, all | 8.13 | 9.55 | 0.500 | -46% |
+| KM median by size | 7.45 | 8.66 | 0.617 | -18% |
+| Weibull AFT | 7.13 | 8.42 | 0.658 | -20% |
+| **Cox PH (chosen)** | **6.97** | **8.26** | **0.658** | **-20%** |
+| LightGBM log hours | 7.10 | 8.45 | 0.668 | +1% |
+| LightGBM hazard | 6.99 | 8.25 | 0.666 | -26% |
+
+- **The numbers to report:** Cox restoration-time MAE **8.26 h** (2024), C-index **0.658**; vs the
+  overall median **-13.5%** (clear), customer-weighted **-26%** (clear), vs Weibull -1.9%
+  (clear). 2024 restorations ran longer than 2023 (median 6.25h vs 5.5h, mean 11.9h vs 10.3h), so
+  every model's MAE rose.
+- **57 verdicts: 43 same, 14 changed, 0 reversed.** The 2023 choice would stand on 2024:
+  nothing more complex clearly beats Cox. **But Cox's gain over the size table is no longer
+  clear** (-4.5% MAE, -6.4% customer-weighted, both intervals across 0), nor is any other
+  model's. Honest reading: conditioning on the peak's size gets most of the way; the covariates
+  add a little that is clear on 2023 only.
+- New on 2024: the hazard model clearly beats LightGBM log hours (-2.4% MAE); neither differs
+  clearly from Cox.
+- **Post-storm weather:** the tree gains seen on 2023 mostly fade (only LightGBM log's top-peak
+  MAE, -3.0%, stays clear); it still hurts Cox's customer-weighted MAE (+2.4%, clear). The
+  "crews are slower in ongoing weather" effect is weak in these data.
+- **With the Phase 3 forecast median as the peak:** Cox 9.29h (+12%), again close to the overall
+  median: the peak carries most of the skill.
+- **The mean's undercount holds on 2024** and confirms the pre-declared Phase 6 sensitivity:
+  Cox -20% in total customer-hours (by size: -6%, -8%, -9% below 10% of customers; -25% at
+  10-25%; -35% above 25%), LightGBM log +1% overall (+2% to +10% by size, -14% above 25%).
+- Final models (refitted on 2019-2023) for Phase 6: `models/restoration/final_<model>.pkl`
+  (git-ignored, on the Mac). 2024 has now been looked at four times (Phases 2-5), each with
+  frozen settings.
+
+---
+
+## 2026-11-29 — Phase 6 restoration input fixed before the 2024 restoration test (`config/decision.yaml`)
+Set after the 2023 scoring and **before** `make final-restoration` opens 2024.
+- **Primary:** the declared Phase 5 model, `cox_ph`. Phase 6's damage function adds up
+  customers x hours, so each county's base restoration time is the model's **mean** (restricted to
+  168h) given that scenario's peak, not the median. The median is what the Phase 5 MAE scores;
+  the mean is what an expected customer-hours objective needs.
+- **Pre-declared sensitivity:** on 2023, Cox's mean undercounts customer-hours (-27% overall,
+  -40% above 25% of customers out), while `lgbm_log` with its smearing factor is within +2%.
+  The headline Phase 6 results (regret by policy, regret vs crew count, at every elasticity) are
+  rerun with `lgbm_log`'s mean in place of Cox's. A conclusion is reported as robust only if it
+  holds under both; if they disagree, both are reported.
+- Why not switch the Phase 5 model: it was chosen on 2023 MAE under a rule fixed in advance;
+  choosing again on a metric looked at afterwards would be tuning on 2023. Both restoration
+  inputs give every policy and the oracle the same hours, so the comparison between policies
+  stays controlled (roadmap 10.6) in each run.
+- The 2024 test reports MAE, C-index and the mean's bias for every candidate, so both inputs
+  have a 2024 check before Phase 6 uses them.
+
+---
+
+## 2026-11-28 — Phase 5 restoration: 2023 scores and choice: `cox_ph` (`evaluation/restoration_val.py`)
+Fitted on 2019-2022 (4,584 labels, 61 censored: 60 at the next storm, 1 at 168h), scored on
+2023 (944 labels in 176 storms; 930 uncensored, 14 censored at the next storm). All post-storm
+weather windows had their full 18 hours.
+
+| model (2023) | MAE h | MAE top-decile peaks | customer-weighted MAE | C-index |
+|---|---|---|---|---|
+| KM median, all | 8.13 | 21.7 | 16.1 | 0.500 |
+| KM median by size | 7.45 | 16.1 | 12.7 | 0.595 |
+| Weibull AFT (pen. 0.1) | 7.13 | 17.0 | 12.3 | 0.653 |
+| **Cox PH (pen. 0.1), chosen** | **6.97** | **16.0** | **11.6** | **0.652** |
+| LightGBM log hours | 7.10 | 16.8 | 12.0 | 0.666 |
+| LightGBM hazard | 6.99 | 16.0 | 11.5 | 0.658 |
+
+- **Tie rule:** Cox is clearly better than the overall median (-14.3%), the size medians (-6.5%)
+  and Weibull (-2.2%); neither LightGBM model is clearly better than Cox (log hours +1.9%,
+  hazard +0.2%, both intervals across 0). So the trees add nothing a proportional-hazards model
+  doesn't already get, at this sample size. Customer-weighted MAE: Cox -28% vs the overall
+  median, -8.7% vs the size medians (clear).
+- **By outage size:** every model gains most on mid-size outages (5-25% of customers). On the
+  26 labels above 25% (6 storms) the size median is best (19.5h vs Cox 21.6h): too few big
+  outages for the covariates to help there.
+- **The peak carries most of the skill.** With the Phase 3 forecast median in place of the true
+  peak, Cox's MAE rises to 7.91h (+13%), close to the overall median (8.13h). In Phase 6 the
+  peak comes from each scenario, so the restoration varies with it.
+- **Post-storm weather (ablation, roadmap "crews are slower in ongoing weather"):** it helps the
+  trees (LightGBM log -1.4%, hazard -1.6% MAE, both clear) but not the linear models (Cox +1.2%
+  not clear, Weibull +1.0% clear; Cox customer-weighted +3.3% clear). The effect exists but is
+  non-linear; as declared, the chosen model keeps the group.
+- **The mean for Phase 6 is too short on big outages.** Total customer-hours from Cox's mean
+  fall 27% short of the actual (peak x hours); by size: -4% to -10% below 10% of customers, -25%
+  at 10-25%, -40% above 25% (mean 23h predicted vs 39h actual). The size medians, Weibull and the hazard
+  model show it too (-25% to -31%; the overall median -48%); LightGBM log hours with its smearing factor (2.15) is within +2%. A model
+  chosen on MAE (medians) is not the one whose mean is right in the tail. Not re-chosen on this
+  (it would be choosing on 2023 after seeing it); flagged for Phase 6 (see the handover).
+- Tuning (own loss on 2023): penalizer 0.1 for both lifelines models (log-likelihood within 0.02%
+  of 0.01); LightGBM log 31 leaves / 100 min child / 163 rounds; hazard 15 / 100 / 225 rounds.
+
+---
+
+## 2026-11-28 — Phase 5 restoration: choices fixed before fitting (`config/models/restoration.yaml`)
+Set before any restoration model is fitted or any 2023 score is seen.
+- **What is predicted:** hours from a county's peak to the first slot <= 5% of the peak (Phase 1
+  label), **given the peak**. The model is scored with the true peak; Phase 6 passes scenario
+  peaks. A check with the Phase 3 forecast median in place of the true peak is reported, not
+  used for the choice. Deterministic by design (roadmap 9.3).
+- **Labels:** the 6,715 `restoration_usable` rows. Phase 1 censors only at 168h or the end of
+  the data (3 labels). **Added here, in the Phase 5 module (Phase 1 columns unchanged):** a
+  label is also censored at the next storm's window start in that county (112 labels run past
+  it, 106 of them on truncated rows: their duration includes the next storm's damage; 62 in
+  2019-2022, i.e. 1.4% of the training labels, median follow-up 15h) and at the start of the
+  next split block. A label censored before 0.25h is dropped.
+  Alternative considered: keeping Phase 1's durations (simpler, but mixes two storms).
+- **Inputs:** Phase 2 `full` set (35) + `peak_log_frac` + `post_*` weather in (last event + 6h,
+  last event + 24h] (the hours right after the `fc_*` window; the cached weather reaches last
+  event + 24h; same perfect-forecast assumption as `fc_*`) + `hist_rest_*` (count and median
+  hours of this county's restorations that had ended before issue time, last 3 years). Never
+  inputs: peak time, sustained / spiky peaks, customer-hours (outcomes Phase 6 doesn't have).
+  Ablation: the chosen model without `post_*` (does weather after the storm slow restoration?).
+- **Candidates, in order of simplicity:** Kaplan-Meier median of all labels -> KM median by
+  outage size (bins 1-2-5-10-25-100%) -> Weibull AFT -> Cox PH (both lifelines, standardized
+  inputs, training medians fill NaN plus missing flags, L2 penalty from {0.01, 0.1, 1}) ->
+  LightGBM L2 on log hours, censored labels dropped (roadmap step 1) -> LightGBM discrete-time
+  hazard over 17 time bins (0.25h ... 168h; censoring handled exactly). LightGBM uses the Phase 2
+  point model's parameters and grid. Each candidate is tuned on its own loss on 2023 (lifelines
+  penalty: log-likelihood; LightGBM early stopping and grid: L2 on log hours / hazard log loss),
+  as in Phase 2; only the choice between candidates uses MAE. The list does not grow after
+  2023 is seen.
+- **Choice on 2023: MAE (hours) of the predicted median** on uncensored labels (the roadmap
+  metric; the median is what minimizes it). Tie rule as in Phases 2-4: the simplest model that
+  no more complex one beats clearly (paired storm bootstrap, 2,000 resamples, 95%). Also
+  reported: Harrell's C-index (censoring-aware), MAE by size bin and on the top decile of peaks,
+  customer-weighted MAE, MAE without spiky peaks (11% of labels, median 0.5h).
+- **Median and mean:** MAE rewards the median, but Phase 6's damage (customers x hours) needs the
+  **mean**, about twice the median here (training: median 5.5h, mean ~10h). The chosen model
+  delivers both (survival models from their curve, restricted to 168h; `lgbm_log` by a smearing
+  factor from leave-one-training-year-out residuals); the bias of the mean in total customer-hours is reported.
+- **Disclosure:** the first look at the labels (before these choices) printed a per-year summary
+  of restoration hours for all years, 2023 and 2024 included (counts, mean, quantiles), and the
+  share of labels past the next storm for all years. No model was fitted; the bins and choices
+  above were checked against 2019-2022 only.
+
+---
+
 ## 2026-11-28 — Phase 4 2024 results (official run, `copula_final_summary_test.parquet`)
 237 storms of 2024 with 2+ counties (35,574 county pairs). Refit on 2019-2023: decay
 0.46 exp(-d / 115 km), the same as on 2019-2022 (0.46, 116 km); leave-one-year-out gains per

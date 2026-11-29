@@ -1,0 +1,62 @@
+# Restoration duration (Phase 5, roadmap 9). Log any change in docs/decisions.md.
+#
+# The model predicts how long a county's outage takes to restore GIVEN its peak (hours from the
+# peak to the first slot <= 5% of the peak, Phase 1 labels). It is scored with the true peak;
+# Phase 6 feeds it scenario peaks. Deterministic by design (roadmap 9.3): it returns a median and
+# a mean, not a distribution for the decision layer.
+
+# Labels: the panel's restoration_usable rows (peak >= 1% and >= 100 customers, feed not stale,
+# row not excluded). A label's follow-up ends at the earliest of: Phase 1's 168h / end-of-data
+# censoring, the next storm's window start in that county (truncated rows: a restoration that
+# runs past it includes the next storm's damage, so it is censored there), and the start of the
+# next split block (a training label is never measured during the validation / test years).
+label:
+  censor_at_next_storm: true
+  censor_at_block_boundary: true
+  min_followup_hours: 0.25     # a label censored before its first 15-min slot says nothing: dropped
+
+# Inputs: the Phase 2 feature set + the peak + two restoration-only groups.
+#   peak_log_frac        log10 of the peak outage fraction (the scenario value in Phase 6)
+#   post_*               weather in (last event + post_start_h, last event + post_end_h], the hours
+#                        right after the fc_* window ends (perfect-forecast assumption, as fc_*)
+#   hist_rest_*          this county's earlier restorations that had ENDED before issue_time,
+#                        over the last `history_years` years (count, median hours)
+features:
+  base_set: full
+  post_start_h: 6
+  post_end_h: 24
+  history_years: 3
+  ablation: no_post            # the chosen model is refitted without the post_* group
+
+# Outage-size bins (peak_frac) for MAE by size and for the median_by_size baseline.
+size_bins: [0.01, 0.02, 0.05, 0.10, 0.25, 1.0]
+
+# Candidates, in order of simplicity. The simplest that no more complex one beats clearly on
+# the primary metric (paired storm bootstrap, config/evaluation.yaml settings) is chosen.
+#   median_all      Kaplan-Meier median of all training labels
+#   median_by_size  Kaplan-Meier median within each size bin
+#   weibull_aft     lifelines WeibullAFTFitter, standardized inputs (training medians fill NaN,
+#                   plus a missing flag per column that has any), L2 penalty from penalizer_grid
+#   cox_ph          lifelines CoxPHFitter, same inputs and penalty grid; median from the
+#                   baseline survival curve
+#   lgbm_log        LightGBM L2 on log(hours), censored labels dropped (roadmap 9.2 step 1)
+#   lgbm_hazard     discrete-time hazard: one row per (label, time bin) at risk, LightGBM
+#                   binary "restored in this bin"; censoring handled exactly (roadmap step 3)
+models: [median_all, median_by_size, weibull_aft, cox_ph, lgbm_log, lgbm_hazard]
+
+linear:
+  penalizer_grid: [0.01, 0.1, 1.0]   # chosen per model by its own loss on 2023 (log-likelihood)
+
+# LightGBM: fixed parameters and grid of the Phase 2 point model (models/lgbm_point.yaml);
+# early stopping AND the grid choice on 2023 with each model's own loss (L2 on log hours /
+# binary log loss of the hazard rows), as in Phase 2. Only the choice BETWEEN models uses the
+# primary metric. lgbm_log's mean: exp(prediction) x a smearing factor, the mean of exp(residual)
+# over leave-one-training-year-out predictions (in-sample residuals would be too small).
+hazard:
+  bin_edges_h: [0, 0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 16, 24, 36, 48, 72, 96, 120, 168]
+
+selection:
+  primary: mae_hours           # MAE of the predicted median, uncensored 2023 labels
+  # also reported: C-index (Harrell, censoring-aware), MAE by size bin and on the top decile of
+  # peaks, customer-weighted MAE (weights = peak customers out), and the aggregate bias of the
+  # predicted MEAN in customer-hours (what Phase 6's damage function sums)
