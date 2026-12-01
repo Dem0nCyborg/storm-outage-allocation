@@ -12,6 +12,97 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-30 — Phase 7 full evaluation: choices fixed before any new view of 2024 (`config/report.yaml`)
+Set before Phase 7 code touches the 2024 files. **Nothing in Phase 7 is fitted or chosen:**
+every table and figure re-summarizes the stored results (`results/metrics/`); the models,
+settings and verdicts of Phases 2-6 stand as logged. The one new 2024 analysis is the
+failure-hypothesis test below, declared from 2023 and run once (`make final-failure`, with
+`--rehearse` and a rerun guard like the earlier tests). 2024 has been looked at five times;
+this is the sixth, with every choice fixed here.
+
+**Headline setting** (single-number tables, failure analysis): Phase 6's, e = 0.6, budget share
+1, `cox_ph`. Figures show the whole budget and elasticity range.
+
+**Confidence intervals over storms (roadmap 11.2).** The same paired storm bootstrap as Phase 6
+(2,000 resamples, seed 535, storms in sorted order, 95% percentile intervals), now also for each
+policy's own total regret % (levels) and for relative gaps (model / reference - 1). Check: the
+recomputed percentage-point intervals must equal the stored Phase 6 ones. The Wilcoxon p-values
+are recomputed with |per-storm difference| < 1e-9 counted as a tie (the Phase 6 later fix) and
+shown next to the stored ones; verdicts stay the bootstrap's.
+
+**Outputs.** `make results` (results files only, seconds): `docs/results.md`, generated, with
+every number in it coming from code; `results/metrics/eval_{levels,gaps,families,wilcoxon}_{val,test}.parquet`;
+figures in `results/figures/eval/`:
+1. Forecast quality: CRPS table (point / quantile / CNN / history, 2023 and 2024) and the
+   existing calibration figures (`calibration_{val,test}.png`, unchanged).
+2. Restoration: MAE, C-index, customer-hours bias (from the Phase 5 files).
+3. **Money chart** (roadmap figure 5): total regret % vs budget share (log axis), 95% bands; left
+   pre-positioned (population, point_median, point_lgbm, dist_copula, dist_exact), right
+   recourse (point_lgbm, wait_and_see, dist_copula); under each, the relative gap of
+   dist_copula vs point_lgbm and vs point_median (left), vs point_lgbm and wait_and_see
+   (right), with intervals. 2024 is the headline figure; the same for 2023. Companion: the
+   fixed 5-80 crew run (the roadmap's x axis).
+4. Elasticity: the same gaps at e = 0.4 / 0.6 / 0.8, both restoration inputs.
+5. **Regret by storm type:** NOAA types pooled into families by cause (convective =
+   thunderstorm wind + tornado; wind = high + strong wind; winter = winter storm, heavy snow, ice
+   storm, blizzard; tropical). A family with fewer than 10 storms in a block is shown with its
+   count and no interval. 2023: 186 / 27 / 16 storms; 2024: 169 / 48 / 20; no tropical storms.
+6. **Copula vs independence:** Phase 4 scores (variogram, energy, regional total) and the Phase
+   6 regret gap by budget share in both modes, both years.
+7. Verdict consistency: every 2023 vs 2024 relative gap of the 1,320 Phase 6 comparisons.
+8. Crew maps (`make crew-maps`, needs the models): one storm per year where dist_copula lost
+   most to point_lgbm in customer-hours (pre-positioned, headline setting), one where it won
+   most: actual outage, oracle, point_lgbm and dist_copula placements, recourse placement.
+   Chosen by that rule, for illustration only.
+Colors follow the policy in every figure (dist_copula blue, point_lgbm orange, wait_and_see
+aqua; references in greys told apart by marker and legend), validated for colour-vision
+deficiency.
+
+**Failure analysis (roadmap 11.3).** Loss = a storm where the model's regret (% of oracle)
+exceeds the reference's by more than 1e-9 points, at the headline setting. Three comparisons:
+dist_copula vs point_lgbm and vs point_median (pre-positioned), dist_copula vs wait_and_see
+(recourse). Descriptive: share of losses and mean gap by storm family, season, dominant state,
+size group, both years. Per-storm features (forecast and truth of the block's own files):
+log counties, log customers out, rank skill of the median (Spearman of actual vs median customers
+out over the storm's counties; 3+ counties), the same for LightGBM and their gap, county spread
+(median over counties of log((q90 + 1e-4) / (q50 + 1e-4))), surprise (log of actual over median
+total), concentration of the actual outage (n x sum of squared county shares: 1 = even, n = one
+county), the same for the median forecast.
+
+2023 (headline setting, Spearman of the per-storm regret difference with each feature, 229
+storms; `make failure`, `failure_*_val.parquet`): dist_copula vs point_lgbm 112 lost / 112 won / 5 tied, vs point_median 106 / 116 / 7,
+recourse vs wait_and_see 31 / 26 / 172 (it holds every crew in 75% of storms). Of the 10 features
+x 4 comparisons looked at (incl. dist_exact), these hold at every budget share and under both
+restoration inputs, and are declared for the 2024 test:
+
+| id | comparison | feature | direction | 2023 rho (share 1, one-sided p) | shares 0.25-4 |
+|---|---|---|---|---|---|
+| H1 | dist_copula - point_median, pre-positioned | rank skill of the median | + | +0.40 (p 4e-10) | +0.37 to +0.47 |
+| H2 | dist_copula - point_median, pre-positioned | county spread | - | -0.17 (p 0.004) | -0.17 to -0.21 |
+| H3 | dist_copula - point_lgbm, pre-positioned | rank skill gap (LightGBM - median) | + | +0.28 (p 1e-5) | +0.22 to +0.28 |
+| H4 | dist_copula - wait_and_see, recourse | concentration of the actual outage | + | +0.21 (p 8e-4) | +0.09 to +0.26 |
+| H5 | dist_copula - wait_and_see, recourse | log counties | + | +0.22 (p 4e-4) | +0.07 to +0.22 |
+
+Readings to be tested: the range loses to its own median where the median already points at the
+right counties, and wins where the forecasts are wide (hedging pays only under real
+uncertainty); where it loses to LightGBM it is because LightGBM ranked the counties better, i.e.
+the model, not the range; with recourse, the few crews placed early are wasted when the actual
+outage is concentrated in a few counties, and on larger storms. Not declared: storm type,
+season, state (no pattern on 2023 beyond counts of 30 or fewer), forecast surprise and the
+point-vs-median total (weak, not stable across inputs). **Test:** one-sided Spearman per
+hypothesis on 2024 at the headline setting, Holm over the five at 0.05; "holds" = Holm-adjusted p
+< 0.05 (all five hold on 2023 after Holm, as they must: they were picked there). Also shown,
+not tested: rho at the other budget shares and with `lgbm_log`. **Caveat:**
+2024 totals by storm-size group were printed in the Phase 6 log, so H5 is not blind; H1-H4 use
+features never computed on 2024. The roadmap's optional LLM step is not done: the hypotheses
+come from 2023 and the mechanism, and the declared test is what makes this a method rather
+than a story.
+Alternative considered: describing 2024's failures directly. Not done: with ~10 features and a
+few comparisons, something always "explains" the failures in-sample; the declared test is
+what separates a pattern from noise.
+
+---
+
 ## 2026-11-29 — Phase 6 2024 results (official run, `decision_final_summary_test.parquet`)
 Run once on Chandan's Mac (`make final-decision`). **Rehearsal on the Mac first:** largest
 relative gap in total regret 6.1e-7 vs the stored 2023 files (made in the dev workspace), but 1

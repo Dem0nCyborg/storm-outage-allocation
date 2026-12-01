@@ -651,3 +651,77 @@ def config_hash(*cfgs: BaseModel) -> str:
     """Short stable hash of configs -- stamp it on every results file."""
     payload = json.dumps([c.model_dump() for c in cfgs], sort_keys=True)
     return hashlib.sha256(payload.encode()).hexdigest()[:10]
+
+
+# ---------------- report.yaml (Phase 7) ----------------
+FAILURE_FEATURES = (
+    "log_counties",
+    "log_customers_out",
+    "rank_skill_median",
+    "rank_skill_point",
+    "rank_skill_gap",
+    "county_spread",
+    "surprise",
+    "concentration",
+    "forecast_concentration",
+)
+
+
+class HeadlineCfg(_Strict):
+    elasticity: float
+    budget: float
+    restoration: Literal[RESTORATION_MODELS]
+
+
+class HypothesisCfg(_Strict):
+    id: str
+    model: str
+    reference: str
+    feature: Literal[FAILURE_FEATURES]
+    direction: Literal["positive", "negative"]
+
+
+class FailureCfg(_Strict):
+    tie_tol: float = Field(ge=0)
+    alpha: float = Field(gt=0, lt=1)
+    comparisons: list[tuple[str, str]] = Field(min_length=1)
+    hypotheses: list[HypothesisCfg] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _check(self) -> FailureCfg:
+        ids = [h.id for h in self.hypotheses]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"duplicate hypothesis ids: {ids}")
+        for name in [x for h in self.hypotheses for x in (h.model, h.reference)] + [
+            x for pair in self.comparisons for x in pair
+        ]:
+            pol, _, mode = name.partition("|")
+            if pol not in DECISION_POLICIES or mode not in ("prepositioned", "recourse"):
+                raise ValueError(f"bad policy|mode {name!r}")
+        return self
+
+
+class CrewMapsCfg(_Strict):
+    model: Literal[DECISION_POLICIES]
+    reference: Literal[DECISION_POLICIES]
+
+
+class ReportCfg(_Strict):
+    headline: HeadlineCfg
+    storm_families: dict[str, list[str]] = Field(min_length=1)
+    family_min_storms: int = Field(ge=1)
+    wilcoxon_tie_tol: float = Field(ge=0)
+    failure: FailureCfg
+    crew_maps: CrewMapsCfg
+
+    @model_validator(mode="after")
+    def _check(self) -> ReportCfg:
+        types = [t for v in self.storm_families.values() for t in v]
+        if len(set(types)) != len(types):
+            raise ValueError("a storm type is in two families")
+        return self
+
+
+@lru_cache
+def load_report() -> ReportCfg:
+    return ReportCfg(**_read("report.yaml"))

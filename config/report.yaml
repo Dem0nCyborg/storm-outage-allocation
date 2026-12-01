@@ -1,0 +1,72 @@
+# Full evaluation (Phase 7, roadmap 11). Log any change in docs/decisions.md.
+# Fixed 2026-11-30, before any new view of 2024 is made. Everything here re-summarizes stored
+# results files (results/metrics/); nothing is refitted and no model or decision setting is
+# chosen. The one new 2024 analysis is the failure-hypothesis test (`failure` below), declared
+# from 2023 and run once.
+
+# The headline decision setting (as reported in Phase 6): every single-number table and the
+# failure analysis use it; the figures show the whole budget / elasticity range.
+headline:
+  elasticity: 0.6
+  budget: 1.0
+  restoration: cox_ph
+
+# Regret by storm type: the six NOAA types are too thin alone (2023: 4 tornado storms, 1 ice
+# storm), so they are pooled into families by physical cause. A family with fewer storms than
+# `family_min_storms` in a block is shown greyed out, with its count, and no interval.
+storm_families:
+  convective: [Thunderstorm Wind, Tornado]
+  wind: [High Wind, Strong Wind]
+  winter: [Winter Storm, Heavy Snow, Ice Storm, Blizzard]
+  tropical: [Hurricane, Tropical Storm]
+family_min_storms: 10
+
+# Wilcoxon signed-rank on per-storm regret % with |difference| < tol counted as a tie (the
+# Phase 6 later fix: differences of ~1e-12 were ties on one machine, not on another). Reported
+# next to the stored p-values; the verdicts are the bootstrap's and do not change.
+wilcoxon_tie_tol: 1.0e-9
+
+# Failure analysis (roadmap 11.3). A storm is a LOSS for the model when its regret (% of the
+# oracle's customer-hours) exceeds the reference's by more than `tie_tol` percentage points, at
+# the headline setting. Hypotheses chosen on 2023 (decisions.md 2026-11-30); each is tested once
+# on 2024: one-sided Spearman correlation between the per-storm regret difference (model minus
+# reference) and the feature, in the declared direction; Holm over all hypotheses at `alpha`.
+failure:
+  tie_tol: 1.0e-9
+  alpha: 0.05
+  comparisons:                       # descriptive breakdowns (type family, season, state, size)
+    - [dist_copula|prepositioned, point_lgbm|prepositioned]
+    - [dist_copula|prepositioned, point_median|prepositioned]
+    - [dist_copula|recourse, wait_and_see|recourse]
+  hypotheses:
+    - id: H1
+      model: dist_copula|prepositioned
+      reference: point_median|prepositioned
+      feature: rank_skill_median
+      direction: positive            # the range loses where the median already ranks counties well
+    - id: H2
+      model: dist_copula|prepositioned
+      reference: point_median|prepositioned
+      feature: county_spread
+      direction: negative            # the range wins where the forecasts are wide
+    - id: H3
+      model: dist_copula|prepositioned
+      reference: point_lgbm|prepositioned
+      feature: rank_skill_gap
+      direction: positive            # it loses to LightGBM where LightGBM ranks counties better
+    - id: H4
+      model: dist_copula|recourse
+      reference: wait_and_see|recourse
+      feature: concentration
+      direction: positive            # pre-placing loses to waiting when the outage is concentrated
+    - id: H5
+      model: dist_copula|recourse
+      reference: wait_and_see|recourse
+      feature: log_counties
+      direction: positive            # ... and on larger storms (2024 size totals already seen)
+
+# Crew maps (illustration only): per block, the storm where dist_copula lost most to point_lgbm
+# in customer-hours (pre-positioned, headline setting) and the one where it won most.
+crew_maps:
+  model: dist_copula
+  reference: point_lgbm
