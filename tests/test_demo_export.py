@@ -22,11 +22,11 @@ def test_encode_series_keeps_missing_apart_from_zero():
     assert got == [0, 1234, -1, 10000, 0]
 
 
-def test_peak_slot_searches_only_the_label_window():
+def test_slot_at_finds_the_peak_time_or_none():
     t = pd.date_range("2024-01-01", periods=6, freq="15min")
-    f = np.array([0.9, 0.1, 0.3, np.nan, 0.2, 0.95])
-    assert ex.peak_slot(f, t, t[1], t[4]) == 2
-    assert ex.peak_slot(f, t, t[3], t[3]) is None
+    assert ex.slot_at(t, pd.Timestamp("2024-01-01 00:30")) == 2
+    assert ex.slot_at(t, pd.Timestamp("2024-01-02")) is None
+    assert ex.slot_at(t, pd.NaT) is None
 
 
 def _problem(n=6, seed=1):

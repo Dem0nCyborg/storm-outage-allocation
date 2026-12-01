@@ -58,6 +58,11 @@ crews at work). The app plays each county back as O_c customers out from its obs
 (the 15-minute slot of the largest value inside its label window) for hours_c hours, so the
 counters reach exactly the Phase 6 customer-hours at the end (checked in the export). The
 actual outage curve on the map is observed data; the counters are not.
+*Amended after the first run:* the first export searched each county's whole label window for
+its peak slot and so sometimes found a later, unrelated outage (a third of counties off by more
+than 0.1 pp, up to 65 pp). The peak time now comes from Phase 1 (`labels.parquet`, searched from
+the label start to a few hours after the last event), whose peaks equal the panel's exactly;
+the export stops unless the series at that time equals the panel's peak for every county.
 
 **2024.** Nothing is tuned or chosen in this phase; the app re-displays stored results, with the
 year shown on every storm. Storm lists, layout and defaults were decided without looking at

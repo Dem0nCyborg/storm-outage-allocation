@@ -74,15 +74,13 @@ def encode_series(frac: np.ndarray, scale: int) -> list[int]:
     return out.astype(int).tolist()
 
 
-def peak_slot(frac: np.ndarray, times: pd.DatetimeIndex, start, end) -> int | None:
-    """Index of the largest value inside [start, end] (the county's label window), None when the
-    window has no data."""
-    f = np.asarray(frac, float)
-    inside = (times >= start) & (times <= end) & ~np.isnan(f)
-    if not inside.any():
+def slot_at(times: pd.DatetimeIndex, ts) -> int | None:
+    """Index of the 15-minute slot at time ``ts`` (Phase 1's peak time), None when the series
+    does not cover it."""
+    if ts is None or pd.isna(ts):
         return None
-    idx = np.flatnonzero(inside)
-    return int(idx[np.argmax(f[idx])])
+    k = times.get_indexer([pd.Timestamp(ts)])[0]
+    return None if k < 0 else int(k)
 
 
 def _r(x, nd: int):
@@ -260,20 +258,19 @@ def check_plans(plans: dict, stored: pd.DataFrame, rtol: float, atol: float) -> 
 # ---------------------------------------------------------------------------------- storms
 
 
-def storm_series(storm_id: str, fips: list[str], sc: pd.DataFrame, scale: int) -> dict:
-    """Actual outage every 15 minutes over the storm window, and each county's peak slot inside
-    its label window (where Phase 1 searched for the peak)."""
+def storm_series(storm_id: str, fips: list[str], peak_time: dict, scale: int) -> dict:
+    """Actual outage every 15 minutes over the storm window, and each county's peak slot: Phase
+    1's peak time (``labels.parquet``), searched from the label start to a few hours after the
+    storm's last event, not over the whole window (later, unrelated outages)."""
     from outage.viz.animate import load_storm
 
     pb = load_storm(storm_id, fips)
     t = pb.frac.index
-    win = sc.set_index("fips")
-    peaks, grid_peak = [], []
+    peaks, at_peak = [], []
     for f in fips:
-        col = pb.frac[f].to_numpy(float)
-        k = peak_slot(col, t, win.at[f, "label_start"], win.at[f, "label_end"])
+        k = slot_at(t, peak_time.get(f))
         peaks.append(k)
-        grid_peak.append(np.nan if k is None else col[k])
+        at_peak.append(np.nan if k is None else pb.frac[f].iloc[k])
     return {
         "t0": t[0].strftime("%Y-%m-%dT%H:%M:%SZ"),
         "step_min": 15,
@@ -282,7 +279,7 @@ def storm_series(storm_id: str, fips: list[str], sc: pd.DataFrame, scale: int) -
         "last_event": pb.last_event.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "frac": [encode_series(pb.frac[f].to_numpy(float), scale) for f in fips],
         "peak_slot": peaks,
-        "_grid_peak": np.asarray(grid_peak, float),
+        "_at_peak": np.asarray(at_peak, float),
     }
 
 
@@ -442,7 +439,12 @@ def export(blocks: list[str], out_dir: Path = OUT_DIR, processes: int | None = N
     shares = list(dcfg.budget_shares)
     family_of = {t: fam for fam, ts in rep.storm_families.items() for t in ts}
     storms_meta = pd.read_parquet(paths.STORMS).set_index("storm_id")
-    sc_all = pd.read_parquet(paths.STORM_COUNTIES)
+    lab = pd.read_parquet(
+        paths.INTERIM_DIR / "labels.parquet", columns=["storm_id", "fips", "peak_time"]
+    )
+    peak_times = {
+        sid: dict(zip(g["fips"], g["peak_time"], strict=True)) for sid, g in lab.groupby("storm_id")
+    }
     index, checks, sizes, peak_gaps = [], {}, 0, []
     processes = processes or max(1, (os.cpu_count() or 2) - 1)
 
@@ -470,11 +472,17 @@ def export(blocks: list[str], out_dir: Path = OUT_DIR, processes: int | None = N
 
         for st in storms:
             sid = st.storm_id
-            sc = sc_all[sc_all["storm_id"] == sid]
-            series = storm_series(sid, [str(f) for f in st.fips], sc, demo.series_basis_points)
-            gp = series["_grid_peak"]
+            fips = [str(f) for f in st.fips]
+            series = storm_series(sid, fips, peak_times.get(sid, {}), demo.series_basis_points)
+            gp = series["_at_peak"]
             ok = ~np.isnan(gp)
-            peak_gaps.append(np.abs(gp[ok] - st.true_peak[ok]))
+            gap = np.abs(gp[ok] - st.true_peak[ok])
+            if (~ok).any() or (gap > 1e-9).any():
+                raise AssertionError(
+                    f"{sid}: outage series at Phase 1's peak time differs from the panel's peak "
+                    f"(missing {int((~ok).sum())}, max gap {gap.max() if gap.size else 0:.3g})"
+                )
+            peak_gaps.append(gap)
             m = storms_meta.loc[sid]
             noaa = {
                 "event_types": str(m["event_types"]),
@@ -540,10 +548,9 @@ def export(blocks: list[str], out_dir: Path = OUT_DIR, processes: int | None = N
         },
         "checks": {
             **checks,
-            "grid_peak_vs_panel_peak": {
+            "series_at_peak_time_vs_panel_peak": {
                 "counties": int(gaps.size),
                 "max_abs": _r(gaps.max() if gaps.size else np.nan, 6),
-                "share_within_0.001": _r((gaps <= 1e-3).mean() if gaps.size else np.nan, 4),
             },
         },
         "series_basis_points": demo.series_basis_points,
