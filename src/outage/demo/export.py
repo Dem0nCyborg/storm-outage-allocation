@@ -187,6 +187,13 @@ def _worker(args):
     return st.storm_id, storm_plans(st, consts, plan_keys, shares)
 
 
+def regret_pct(regret_raw, oracle_damage) -> np.ndarray:
+    """Phase 6's regret % of the hindsight plan from the stored raw gap (negative gaps -> 0)."""
+    raw, d = np.asarray(regret_raw, float), np.asarray(oracle_damage, float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(d > 0, 100 * np.maximum(raw, 0.0) / d, 0.0)
+
+
 def stored_regret(block: str) -> pd.DataFrame:
     """Phase 6 main-run rows at the headline elasticity / restoration (budget shares)."""
     dcfg, h = load_decision(), load_report().headline
@@ -202,6 +209,7 @@ def stored_regret(block: str) -> pd.DataFrame:
     )
     r = reg[m].copy()
     r["key"] = r["policy"].astype(str) + "|" + r["mode"].astype(str)
+    r["regret_pct"] = regret_pct(r["regret_raw"].to_numpy(), r["oracle_damage"].to_numpy())
     return r.set_index(["storm_id", "budget", "key"])[
         ["regret_pct", "reserve_share", "oracle_damage", "budget_crews"]
     ]

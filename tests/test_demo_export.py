@@ -89,3 +89,8 @@ def test_round_helper_and_geometry_rounding():
 
     g = ex._round_geom(Polygon([(0.123456, 1.987654), (1, 0), (0, 0)]), 3)
     assert list(g.exterior.coords)[0] == (0.123, 1.988)
+
+
+def test_regret_pct_matches_phase6_definition():
+    got = ex.regret_pct([5.0, -1e-9, 3.0], [100.0, 50.0, 0.0])
+    np.testing.assert_allclose(got, [5.0, 0.0, 0.0])
