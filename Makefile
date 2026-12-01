@@ -1,4 +1,4 @@
-.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan era5 era5-plan grids train quantile cnn final-dist copula final-copula restoration final-restoration decision final-decision eval figures all app
+.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan era5 era5-plan grids train quantile cnn final-dist copula final-copula restoration final-restoration decision final-decision results failure final-failure crew-maps eval figures all app
 
 PY := uv run python
 
@@ -85,6 +85,21 @@ decision:         ## Phase 6 decision layer on 2023: regret of every crew policy
 
 final-decision:   ## ONE-TIME 2024 test of the Phase 6 decision layer (after `make decision`, `make final-copula`, `make final-restoration`)
 	$(PY) -m outage.evaluation.final_test_decision $(ARGS)
+
+results:          ## Phase 7: every results table with 95% storm intervals, the figures, docs/results.md (from results files only; ~1 min)
+	$(PY) -m outage.evaluation.full_eval
+	$(PY) -m outage.viz.results
+	$(PY) -m outage.evaluation.results_doc
+
+failure:          ## Phase 7 failure analysis on 2023: storms the distributional plan lost, declared hypotheses (seconds)
+	$(PY) -m outage.evaluation.failure
+
+final-failure:    ## ONE-TIME 2024 test of the Phase 7 failure hypotheses (after `make failure`), then docs/results.md
+	$(PY) -m outage.evaluation.final_test_failure $(ARGS)
+	$(PY) -m outage.evaluation.results_doc
+
+crew-maps:        ## Phase 7 crew maps of four storms (needs the Phase 3-5 models; ~1-2 min)
+	$(PY) -m outage.viz.crew_maps $(ARGS)
 
 eval:             ## storm bootstrap + robustness reruns on 2023 (`make eval ARGS=--quick` skips robustness)
 	$(PY) scripts/run_experiment.py $(ARGS)
