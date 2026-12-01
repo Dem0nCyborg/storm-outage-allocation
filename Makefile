@@ -113,5 +113,8 @@ figures:          ## SHAP, predicted-vs-actual maps, playback pages, storm MP4, 
 all: train eval figures   ## the whole Phase 2 + 3 chain after `make data`
 
 # ---------- later phases (placeholders) ----------
-app:
-	uv run streamlit run app/streamlit_app.py
+app:              ## Phase 9 demo: build and serve on http://localhost:4173 (needs Node 20+ and `make demo-data`)
+	cd app && npm ci && npm run build && npm run preview
+
+app-dev:          ## Phase 9 demo with hot reload on http://localhost:5173
+	cd app && npm install && npm run dev

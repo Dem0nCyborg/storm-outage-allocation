@@ -99,3 +99,29 @@ def test_regret_pct_matches_phase6_definition():
 def test_check_plans_accepts_solver_noise_within_relative_tolerance():
     out = ex.check_plans(_fake_plans(25.18649797, reserve=2.0), _stored(25.18649065), 1e-6, 1e-6)
     assert out["plans_with_regret_gap_over_1e-9_pct"] == 1
+
+
+def test_index_row_carries_headline_damage_and_regret():
+    plans = {
+        "1.0": {
+            "plans": {
+                "oracle": {"regret_pct": 0.0, "damage": 10.0},
+                "dist_copula|recourse": {"regret_pct": 20.0, "damage": 12.0},
+            }
+        }
+    }
+    rec = {
+        "id": "s",
+        "year": 2024,
+        "type": "High Wind",
+        "family": "wind",
+        "plans": plans,
+        "counties": {"fips": ["34001", "42003"]},
+        "total": {"actual_out": 5.0, "q": [1, 2, 3]},
+        "taus": [0.05, 0.5, 0.95],
+        "noaa": {"max_wind_kt": None},
+        "series": {"first_event": "a", "last_event": "b"},
+    }
+    row = ex.index_row(rec, 1.0)
+    assert row["damage"] == {"oracle": 10.0, "dist_copula|recourse": 12.0}
+    assert row["states"] == ["NJ", "PA"] and row["pred_med"] == 2

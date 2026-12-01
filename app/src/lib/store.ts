@@ -1,0 +1,77 @@
+import { create } from "zustand";
+
+// Navigation lives in the URL hash (#/PA/20240809_01) so links work and the browser's back button
+// reverses a zoom. Everything else is UI state.
+
+export interface Route {
+  state: string | null; // NJ | NY | PA
+  storm: string | null;
+}
+
+export function parseHash(h = location.hash): Route {
+  const [, st, storm] = h.replace(/^#/, "").split("/");
+  const state = st && ["NJ", "NY", "PA"].includes(st.toUpperCase()) ? st.toUpperCase() : null;
+  return { state, storm: state && storm ? storm : null };
+}
+
+export function go(r: Partial<Route>) {
+  const next = { ...parseHash(), ...r };
+  const h = next.state ? `#/${next.state}${next.storm ? `/${next.storm}` : ""}` : "#/";
+  if (h !== location.hash) location.hash = h;
+}
+
+export function up() {
+  const r = parseHash();
+  if (r.storm) go({ storm: null });
+  else if (r.state) go({ state: null, storm: null });
+}
+
+export type Theme = "dark" | "light";
+export type SortKey = "date" | "size";
+
+interface UI {
+  route: Route;
+  year: number;
+  family: string; // "all" | family
+  sort: SortKey;
+  share: number; // crew budget share
+  hoverStorm: string | null;
+  hoverState: string | null;
+  focus: string | null; // county fips highlighted across map and panels
+  menuOpen: boolean;
+  theme: Theme;
+  set: (p: Partial<Omit<UI, "set">>) => void;
+}
+
+function initialTheme(): Theme {
+  const t = document.documentElement.dataset.theme;
+  return t === "light" ? "light" : "dark";
+}
+
+export const useUI = create<UI>((set) => ({
+  route: parseHash(),
+  year: 2024,
+  family: "all",
+  sort: "date",
+  share: 1,
+  hoverStorm: null,
+  hoverState: null,
+  focus: null,
+  menuOpen: false,
+  theme: initialTheme(),
+  set: (p) => set(p),
+}));
+
+window.addEventListener("hashchange", () => useUI.getState().set({ route: parseHash(), hoverStorm: null, focus: null }));
+
+export function setTheme(t: Theme) {
+  document.documentElement.dataset.theme = t;
+  try {
+    localStorage.setItem("theme", t);
+  } catch {
+    /* storage may be unavailable; the toggle still works for this visit */
+  }
+  useUI.getState().set({ theme: t });
+}
+
+export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;

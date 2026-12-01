@@ -351,6 +351,7 @@ def index_row(rec: dict, headline_share: float) -> dict:
         "out": rec["total"]["actual_out"],
         "pred_med": rec["total"]["q"][rec["taus"].index(0.5)],
         "regret": {k: v["regret_pct"] for k, v in head.items()},
+        "damage": {k: v["damage"] for k, v in head.items()},
         "max_wind_kt": rec["noaa"]["max_wind_kt"],
     }
 

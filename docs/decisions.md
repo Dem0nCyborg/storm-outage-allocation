@@ -68,6 +68,13 @@ the export stops unless the series at that time equals the panel's peak for ever
 year shown on every storm. Storm lists, layout and defaults were decided without looking at
 individual 2024 storms.
 
+**App.** Plan colours are the report figures' (validated all pairs on both themes): our range
+blue (both modes, the hold-back plan marked by its label and a hatched key), LightGBM orange,
+hold-everything-back aqua, population grey; the actual outage and the hindsight plan in the text
+colour. The US view's headline is computed in the browser from each storm's exported damages
+(sum of excess over the hindsight plan / sum of the hindsight plan) and equals Phase 7's total
+regret (2024: 57.6, 38.6, 38.1, 19.1, 18.3; checked against the exported files).
+
 **Geometry.** States: TIGER 2023 counties dissolved by state (50 + DC), simplified to 0.02 deg
 (~2 km); NJ, NY and PA from the study counties at 0.001 deg (~100 m), as are the 150 counties;
 coordinates to 4 decimals. About 0.45 MB together before compression.
