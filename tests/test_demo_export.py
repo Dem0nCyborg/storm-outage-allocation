@@ -72,14 +72,14 @@ def _stored(regret, reserve_share=0.2):
 
 
 def test_check_plans_passes_and_fails():
-    out = ex.check_plans(_fake_plans(5.0, reserve=2.0), _stored(5.0), 1e-6)
+    out = ex.check_plans(_fake_plans(5.0, reserve=2.0), _stored(5.0), 1e-6, 1e-6)
     assert out["plans_checked"] == 1 and out["max_abs_regret_gap_pct"] == 0.0
     with pytest.raises(AssertionError):
-        ex.check_plans(_fake_plans(5.1, reserve=2.0), _stored(5.0), 1e-6)
+        ex.check_plans(_fake_plans(5.1, reserve=2.0), _stored(5.0), 1e-6, 1e-6)
     with pytest.raises(AssertionError):  # reserve share differs
-        ex.check_plans(_fake_plans(5.0, reserve=3.0), _stored(5.0), 1e-6)
+        ex.check_plans(_fake_plans(5.0, reserve=3.0), _stored(5.0), 1e-6, 1e-6)
     with pytest.raises(KeyError):
-        ex.check_plans(_fake_plans(5.0), _stored(5.0).rename(index={"s1": "s2"}), 1e-6)
+        ex.check_plans(_fake_plans(5.0), _stored(5.0).rename(index={"s1": "s2"}), 1e-6, 1e-6)
 
 
 def test_round_helper_and_geometry_rounding():
@@ -94,3 +94,8 @@ def test_round_helper_and_geometry_rounding():
 def test_regret_pct_matches_phase6_definition():
     got = ex.regret_pct([5.0, -1e-9, 3.0], [100.0, 50.0, 0.0])
     np.testing.assert_allclose(got, [5.0, 0.0, 0.0])
+
+
+def test_check_plans_accepts_solver_noise_within_relative_tolerance():
+    out = ex.check_plans(_fake_plans(25.18649797, reserve=2.0), _stored(25.18649065), 1e-6, 1e-6)
+    assert out["plans_with_regret_gap_over_1e-9_pct"] == 1

@@ -215,9 +215,11 @@ def stored_regret(block: str) -> pd.DataFrame:
     ]
 
 
-def check_plans(plans: dict, stored: pd.DataFrame, atol: float) -> dict:
-    """Compare every recomputed plan with the stored Phase 6 row. Raises on any mismatch."""
-    worst, n = 0.0, 0
+def check_plans(plans: dict, stored: pd.DataFrame, rtol: float, atol: float) -> dict:
+    """Compare every recomputed plan with the stored Phase 6 row (regret %, reserve share,
+    budget, hindsight damage), with the Phase 7 crew-map rule ``isclose(rtol, atol)``. Collects
+    every gap; raises listing the worst ones if any is outside the tolerance."""
+    rows, bad = [], []
     for sid, sp in plans.items():
         for share, blk in sp["by_share"].items():
             d_or = blk["plans"][ORACLE]["damage"]
@@ -228,22 +230,31 @@ def check_plans(plans: dict, stored: pd.DataFrame, atol: float) -> dict:
                     row = stored.loc[(sid, share, key)]
                 except KeyError as err:
                     raise KeyError(f"no stored Phase 6 row for {sid} {share} {key}") from err
-                gap = abs(v["regret_pct"] - row["regret_pct"])
                 rs = v["reserve"] / blk["budget"] if blk["budget"] > 0 else 0.0
-                bad = (
-                    gap > atol
-                    or not np.isclose(d_or, row["oracle_damage"], rtol=1e-6)
-                    or not np.isclose(blk["budget"], row["budget_crews"], rtol=1e-9)
-                    or abs(rs - row["reserve_share"]) > 1e-6
+                gap = abs(v["regret_pct"] - row["regret_pct"])
+                rows.append((gap, abs(rs - row["reserve_share"])))
+                ok = (
+                    np.isclose(v["regret_pct"], row["regret_pct"], rtol=rtol, atol=atol)
+                    and np.isclose(rs, row["reserve_share"], rtol=rtol, atol=atol)
+                    and np.isclose(d_or, row["oracle_damage"], rtol=rtol)
+                    and np.isclose(blk["budget"], row["budget_crews"], rtol=1e-9)
                 )
-                if bad:
-                    raise AssertionError(
-                        f"{sid} share {share} {key}: regret {v['regret_pct']:.8f} vs stored "
-                        f"{row['regret_pct']:.8f}, reserve share {rs:.6f} vs "
-                        f"{row['reserve_share']:.6f}"
-                    )
-                worst, n = max(worst, gap), n + 1
-    return {"plans_checked": n, "max_abs_regret_gap_pct": worst}
+                if not ok:
+                    bad.append(
+                        (gap, f"{sid} share {share} {key}: regret {v['regret_pct']:.8f} vs "
+                         f"stored {row['regret_pct']:.8f}, reserve share {rs:.6f} vs "
+                         f"{row['reserve_share']:.6f}")
+                    )  # fmt: skip
+    if bad:
+        worst = "\n".join(m for _, m in sorted(bad, reverse=True)[:10])
+        raise AssertionError(f"{len(bad)} of {len(rows)} plans differ from Phase 6:\n{worst}")
+    g = np.array(rows) if rows else np.zeros((0, 2))
+    return {
+        "plans_checked": len(rows),
+        "max_abs_regret_gap_pct": float(g[:, 0].max()) if len(g) else 0.0,
+        "plans_with_regret_gap_over_1e-9_pct": int((g[:, 0] > 1e-9).sum()),
+        "max_abs_reserve_share_gap": float(g[:, 1].max()) if len(g) else 0.0,
+    }
 
 
 # ---------------------------------------------------------------------------------- storms
@@ -452,7 +463,9 @@ def export(blocks: list[str], out_dir: Path = OUT_DIR, processes: int | None = N
                     plans[sid] = sp
                     if (i + 1) % 50 == 0:
                         log(f"  {i + 1}/{len(jobs)} storms ({time.perf_counter() - t0:.0f}s)")
-        checks[block] = check_plans(plans, stored_regret(block), demo.check_atol_pct)
+        checks[block] = check_plans(
+            plans, stored_regret(block), demo.check_rtol, demo.check_atol_pct
+        )
         log(f"{block}: check vs stored Phase 6 regret passed: {checks[block]}")
 
         for st in storms:

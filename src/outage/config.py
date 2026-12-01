@@ -753,6 +753,7 @@ class DemoCfg(_Strict):
     simplify_counties_deg: float = Field(gt=0)
     simplify_states_deg: float = Field(gt=0)
     coord_decimals: int = Field(ge=3, le=6)
+    check_rtol: float = Field(gt=0)
     check_atol_pct: float = Field(gt=0)
 
     @model_validator(mode="after")

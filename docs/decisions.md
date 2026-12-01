@@ -45,6 +45,12 @@ browser reads it natively (parquet would need a ~1 MB WebAssembly reader). What 
   county: crews placed, crews sent after the peaks, modelled restoration hours, customer-hours.
   **Check:** every plan's regret must equal the stored `decision_regret_{val,test}` row (to
   1e-6 percentage points), and the reserve share and budget too; the export stops otherwise.
+  *Amended after the first run:* one hold-back plan (20230401_01, budget share 4,
+  `dist_copula` with recourse) came out 7e-6 pp from the stored value (25.186498 vs 25.186491,
+  relative 3e-7): SLSQP stops at ftol 1e-10, so a rerun can land a hair apart; the
+  pre-positioned plans are exact. The check now uses the Phase 7 crew-map rule,
+  `isclose(rtol 1e-6, atol 1e-6)`, collects every gap rather than stopping at the first, and
+  writes the largest gaps to `manifest.json`. A verification tolerance, not a model setting.
 
 **Customer-hour counters are modelled, and labelled so.** They are the Phase 6 damage model:
 county c loses O_c x hours_c (actual peak customers out x modelled restoration hours given the

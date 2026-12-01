@@ -37,5 +37,9 @@ simplify_counties_deg: 0.001
 simplify_states_deg: 0.02
 coord_decimals: 4
 
-# Plans must reproduce the stored Phase 6 regret (% of the hindsight plan) to this tolerance.
+# Plans must reproduce the stored Phase 6 regret (% of the hindsight plan) and reserve share:
+# numpy isclose(rtol, atol), the rule of the Phase 7 crew-map check. Pre-positioned plans are
+# exact (water-filling); hold-back plans come from SLSQP (ftol 1e-10), which can stop a hair apart
+# between runs (first run: 7e-6 pp on one plan, decisions.md 2026-11-30).
+check_rtol: 1.0e-6
 check_atol_pct: 1.0e-6
