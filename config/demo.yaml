@@ -1,0 +1,41 @@
+# Live demo (Phase 9, roadmap 13.2). Log any change in docs/decisions.md.
+# Fixed 2026-11-30. The demo re-exports stored inputs and recomputes the stored Phase 6 plans at
+# the headline elasticity and restoration model; nothing is fitted, tuned or chosen here, and
+# nothing is chosen on 2024. `make demo-data` writes app/public/data/; the app only reads it.
+
+# Storms: every storm of the decision blocks (2+ counties), 2023 (validation) and 2024 (test).
+blocks: [val, test]
+
+# Plans shown side by side (policy|mode), in this order, with every budget share of
+# config/decision.yaml. The hindsight plan (oracle) is always exported as the reference that
+# regret is measured against.
+plans:
+  - key: dist_copula|prepositioned
+    label: Our forecast range
+    note: all crews placed before the storm
+  - key: point_lgbm|prepositioned
+    label: LightGBM point forecast
+    note: standard plan, all crews placed before the storm
+  - key: population|prepositioned
+    label: Share of customers
+    note: standard plan, crews by county size
+  - key: dist_copula|recourse
+    label: Our range, holding crews back
+    note: some crews kept in reserve and sent once the peaks are known
+  - key: wait_and_see|recourse
+    label: Hold every crew back
+    note: no forecast; every crew sent once the peaks are known
+
+# Actual outage playback: EAGLE-I 15-minute slots over the storm window of config/targets.yaml
+# (first event - 24 h to last event + 120 h), stored as basis points of the county's customers.
+series_basis_points: 10000
+
+# Geometry (lon/lat GeoJSON): simplification tolerance in degrees and coordinate decimals.
+# 0.001 deg ~ 100 m (a county map ~1,000 px wide shows ~0.5 km per pixel); 0.02 deg ~ 2 km for
+# the national map (~3 km per pixel). NJ, NY and PA outlines come from the study counties.
+simplify_counties_deg: 0.001
+simplify_states_deg: 0.02
+coord_decimals: 4
+
+# Plans must reproduce the stored Phase 6 regret (% of the hindsight plan) to this tolerance.
+check_atol_pct: 1.0e-6

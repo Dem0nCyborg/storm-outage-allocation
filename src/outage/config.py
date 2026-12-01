@@ -725,3 +725,44 @@ class ReportCfg(_Strict):
 @lru_cache
 def load_report() -> ReportCfg:
     return ReportCfg(**_read("report.yaml"))
+
+
+# ---------------------------------------------------------------------------------- demo (Phase 9)
+
+
+class DemoPlanCfg(_Strict):
+    key: str  # policy|mode
+    label: str
+    note: str
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: str) -> str:
+        pol, _, mode = v.partition("|")
+        if pol not in DECISION_POLICIES or mode not in ("prepositioned", "recourse"):
+            raise ValueError(f"bad policy|mode {v!r}")
+        if pol in (RECOURSE_ONLY if mode == "prepositioned" else PREPOSITIONED_ONLY):
+            raise ValueError(f"{pol} has no {mode} plan")
+        return v
+
+
+class DemoCfg(_Strict):
+    blocks: list[Literal["val", "test"]] = Field(min_length=1)
+    plans: list[DemoPlanCfg] = Field(min_length=1)
+    series_basis_points: int = Field(gt=0)
+    simplify_counties_deg: float = Field(gt=0)
+    simplify_states_deg: float = Field(gt=0)
+    coord_decimals: int = Field(ge=3, le=6)
+    check_atol_pct: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _check(self) -> DemoCfg:
+        keys = [p.key for p in self.plans]
+        if len(set(keys)) != len(keys):
+            raise ValueError("a plan is listed twice")
+        return self
+
+
+@lru_cache
+def load_demo() -> DemoCfg:
+    return DemoCfg(**_read("demo.yaml"))
