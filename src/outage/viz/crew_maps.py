@@ -137,7 +137,7 @@ def figure(st, plans: dict, geo, title: str):
         ax.set_ylim(y0 - pad, y1 + pad)
         ax.set_aspect("equal")
         ax.set_axis_off()
-        ax.set_title(ttl, fontsize=10)
+        ax.set_title(ttl, fontsize=10, loc="center")  # left-aligned titles overflow narrow maps
         if key is None:
             note = f"{float(st.true_peak @ st.customers):,.0f} customers out (sum of peaks)"
         else:
