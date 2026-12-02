@@ -8,7 +8,8 @@ import { unsupportedNumbers } from "./numbers.ts";
 // and a fixed background, and every number in its answer is checked against them; an answer
 // with any other number is retried once and then refused. Off when GEMINI_API_KEY is unset.
 // GEMINI_MODEL may list several models, comma-separated: when one is busy (503/429), times out or
-// does not exist, the next is tried, so a demo survives a demand spike on one model.
+// does not exist, the next is tried, so a demo survives a demand spike on one model. A model that
+// was busy or timed out is skipped for COOLDOWN_MS, so only the first question after a spike waits.
 
 const BACKGROUND = `Project background (for definitions only):
 - Counties in New Jersey, New York and Pennsylvania; outages from the US Department of Energy's EAGLE-I feed every 15 minutes; storms from NOAA reports.
@@ -35,7 +36,7 @@ interface Body {
 
 export function askPlugin(env: Record<string, string | undefined>): Plugin {
   const key = env.GEMINI_API_KEY?.trim();
-  const models = (env.GEMINI_MODEL?.trim() || "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest")
+  const models = (env.GEMINI_MODEL?.trim() || "gemini-3.8-flash,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest")
     .split(",")
     .map((m) => m.trim())
     .filter(Boolean);
@@ -54,17 +55,28 @@ export function askPlugin(env: Record<string, string | undefined>): Plugin {
     }
   }
   const SKIP = new Set([404, 408, 429, 500, 502, 503, 504]); // try the next model
+  const COOLDOWN_MS = 90_000;
+  const busyUntil = new Map<string, number>();
 
-  /** Ask each model in turn until one answers; returns the answer and the model that gave it. */
+  /** Ask each model in turn until one answers; returns the answer and the model that gave it.
+   *  Models in cool-down are tried last, only if every other model failed too. */
   const callAny = async (prompt: string): Promise<{ text: string; model: string }> => {
+    const now = Date.now();
+    const order = [...models.filter((m) => (busyUntil.get(m) ?? 0) <= now), ...models.filter((m) => (busyUntil.get(m) ?? 0) > now)];
     let last: unknown = null;
-    for (const m of models) {
+    for (const m of order) {
+      const t0 = Date.now();
       try {
-        return { text: await callModel(m, prompt, 0), model: m };
+        const text = await callModel(m, prompt, 0);
+        busyUntil.delete(m);
+        console.log(`[ask] answered by ${m} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+        return { text, model: m };
       } catch (e) {
         last = e;
         const code = e instanceof ModelError ? e.code : e instanceof Error && e.name === "AbortError" ? 408 : 0;
-        console.warn(`[ask] ${m}: ${code || ""} ${e instanceof Error ? e.message : e}`.trim());
+        if ([408, 429, 503].includes(code)) busyUntil.set(m, Date.now() + COOLDOWN_MS);
+        const why = code === 408 ? "timed out" : `${code || ""} ${e instanceof Error ? e.message : e}`.trim();
+        console.warn(`[ask] ${m}: ${why}${busyUntil.has(m) ? " (skipped for 90 s)" : ""}`);
         if (!SKIP.has(code)) break;
       }
     }
@@ -83,7 +95,7 @@ export function askPlugin(env: Record<string, string | undefined>): Plugin {
   const callModel = async (m: string, prompt: string, li: number): Promise<string> => {
     const level = LEVELS[li];
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12_000);
+    const timer = setTimeout(() => ctrl.abort(), 10_000);
     try {
       const r = await fetch(`${base}/v1beta/models/${encodeURIComponent(m)}:generateContent`, {
         method: "POST",
