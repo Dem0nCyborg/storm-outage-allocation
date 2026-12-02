@@ -7,6 +7,7 @@ import { MapStage } from "./components/MapStage";
 import { StormHeader, OutLegend } from "./components/StormHeader";
 import { StormPicker } from "./components/StormPicker";
 import { TooltipLayer } from "./components/Tooltip";
+import { ExplainPanel } from "./components/Explain";
 import { TopBar } from "./components/TopBar";
 import { UsIntro } from "./components/UsIntro";
 import { loadBoot, loadStorm, type Boot } from "./lib/data";
@@ -35,6 +36,7 @@ export function App() {
   const [size, setSize] = useState({ W: window.innerWidth, H: window.innerHeight });
   const route = useUI((s) => s.route);
   const view3d = useUI((s) => s.view3d);
+  const explainMode = useUI((s) => s.explainMode);
   const [model, setModel] = useState<StormModel | null>(null);
   const [stormError, setStormError] = useState<string | null>(null);
 
@@ -87,7 +89,8 @@ export function App() {
       const target = e.target instanceof Element ? e.target : null;
       const tag = target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
-      if (e.key === "Escape") return up();
+      if (e.key === "?") return st.set({ explainMode: !st.explainMode });
+      if (e.key === "Escape") return st.explainMode ? st.set({ explainMode: false }) : up();
       if (!clock || !boot) return;
       const onButton = tag === "BUTTON" || target?.getAttribute("role") === "radio";
       if (e.key === " " && !onButton) {
@@ -133,6 +136,7 @@ export function App() {
         data-view={view}
         data-compact={layout.compact ? "true" : undefined}
         data-3d={view === "storm" && view3d && ready ? "true" : undefined}
+        data-explain={explainMode ? "true" : undefined}
         style={{
           ["--panel-w" as string]: `${layout.panelW}px`,
           ["--dock-h" as string]: `${layout.dockH}px`,
@@ -191,6 +195,9 @@ export function App() {
           </Suspense>
         )}
 
+        {boot && geo && (
+          <ExplainPanel model={ready ? model : null} clock={ready ? clock : null} geo={geo} manifest={boot.manifest} />
+        )}
         {boot && <CommandMenu storms={boot.storms} />}
         <TooltipLayer />
       </div>

@@ -7,6 +7,7 @@ import { outBin, type Clock, type StormModel } from "../lib/playback";
 import { go, useUI } from "../lib/store";
 import { int, pct } from "../lib/format";
 import { hideTip, moveTip, showTip } from "./Tooltip";
+import { openExplain } from "./Explain";
 
 interface Props {
   geo: Geo;
@@ -276,7 +277,11 @@ export function MapStage({ geo, storms, layout, model, clock }: Props) {
                   if (useUI.getState().focus === c.id) useUI.getState().set({ focus: null });
                 }}
                 onPointerDown={() => view === "storm" && inStorm && useUI.getState().set({ focus: c.id })}
-                onClick={() => {
+                onClick={(e) => {
+                  if (view === "storm" && inStorm) {
+                    hideTip();
+                    return openExplain({ kind: "county", fips: c.id }, e.currentTarget);
+                  }
                   if (view === "us") go({ state: c.p.state, storm: null });
                   else if (route.state !== c.p.state && view === "state") go({ state: c.p.state, storm: null });
                 }}

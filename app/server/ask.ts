@@ -1,0 +1,145 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Plugin } from "vite";
+import { unsupportedNumbers } from "./numbers";
+
+// Local "Ask a follow-up" proxy for the demo, served by Vite (`make app`, `make app-dev`) at
+// /api/ask. The Gemini key is read on the server side from the repository's .env and never sent
+// to the browser. The model is given only the explanation the user is looking at (text + facts)
+// and a fixed background, and every number in its answer is checked against them; an answer
+// with any other number is retried once and then refused. Off when GEMINI_API_KEY is unset.
+
+const BACKGROUND = `Project background (for definitions only):
+- Counties in New Jersey, New York and Pennsylvania; outages from the US Department of Energy's EAGLE-I feed every 15 minutes; storms from NOAA reports.
+- Our forecast gives each county a range for its peak share of customers out (median, 25-75%, 5-95%). LightGBM gives one number per county.
+- A copula links counties so they can be hit together; it gives a range for the whole storm.
+- Every crew plan uses the same optimizer; only the forecast differs. The share-of-customers plan uses no forecast.
+- The hindsight plan places the same crews knowing the actual outage; "+X% vs hindsight" means X% more customer-hours lost than that ideal.
+- Plans that hold crews back send them once the peaks are known; a late crew counts as half a crew placed in advance (an assumption).
+- Customer-hours and restoration times are modelled with an assumed crew effect, not observed. The outage on the map is observed.
+- 2024 is the held-out test year.`;
+
+const SYSTEM = `You explain a storm-outage forecasting demo to a general audience during a class presentation.
+Answer the question about the item described under FACTS, in plain language, in at most 110 words, as one or two short paragraphs. No headings, no lists, no markdown.
+Rules: use only numbers that appear under FACTS or BACKGROUND, written as they appear there; never compute, estimate or round to new numbers, and never invent dates, counts or percentages. If the answer needs information that is not given, say briefly that it is not shown here. When customer-hours or restoration times come up, say they are modelled. Do not speculate about specific causes (weather, equipment) as facts; you may say what the data cannot tell.`;
+
+interface Body {
+  question: string;
+  storm: string;
+  context: { title: string; kind: string; paragraphs: string[]; facts: [string, string][] };
+}
+
+export function askPlugin(env: Record<string, string | undefined>): Plugin {
+  const key = env.GEMINI_API_KEY?.trim();
+  const model = env.GEMINI_MODEL?.trim() || "gemini-3.5-flash";
+  const base = env.GEMINI_BASE_URL?.trim() || "https://generativelanguage.googleapis.com";
+  const cache = new Map<string, string>();
+  const recent: number[] = [];
+
+  const callModel = async (prompt: string, thinking: boolean): Promise<string> => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 25_000);
+    try {
+      const r = await fetch(`${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key! },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM }] },
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.3,
+            maxOutputTokens: 800,
+            ...(thinking ? { thinkingConfig: { thinkingLevel: "low" } } : {}),
+          },
+        }),
+      });
+      const j = (await r.json().catch(() => ({}))) as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[];
+        error?: { message?: string };
+      };
+      if (!r.ok) {
+        if (thinking && r.status === 400) return callModel(prompt, false); // model without thinking levels
+        throw new Error(j.error?.message ?? `model request failed (${r.status})`);
+      }
+      return (j.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("").trim();
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const handler = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    const url = req.url ?? "";
+    if (!url.startsWith("/api/ask")) return next();
+    const send = (code: number, obj: unknown) => {
+      res.statusCode = code;
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Cache-Control", "no-store");
+      res.end(JSON.stringify(obj));
+    };
+    if (url.startsWith("/api/ask/status")) return send(200, { enabled: !!key, model: key ? model : undefined });
+    if (req.method !== "POST") return send(405, { error: "POST only" });
+    if (!key) return send(503, { error: "Follow-up questions are off: no GEMINI_API_KEY in .env." });
+
+    let raw = "";
+    for await (const chunk of req) {
+      raw += chunk;
+      if (raw.length > 32_000) return send(413, { error: "Request too large." });
+    }
+    let body: Body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return send(400, { error: "Bad request." });
+    }
+    const question = String(body.question ?? "").trim().slice(0, 300);
+    const ctx = body.context;
+    if (!question || !ctx?.title || !Array.isArray(ctx.paragraphs) || !Array.isArray(ctx.facts))
+      return send(400, { error: "Bad request." });
+
+    const now = Date.now();
+    while (recent.length && now - recent[0] > 60_000) recent.shift();
+    if (recent.length >= 20) return send(429, { error: "Too many questions in a minute; try again shortly." });
+
+    const facts = [
+      `${ctx.kind}: ${ctx.title} (storm ${body.storm})`,
+      ...ctx.paragraphs.map(String),
+      ...ctx.facts.map(([k, v]) => `${k}: ${v}`),
+    ].join("\n");
+    const cacheKey = JSON.stringify([question, facts]);
+    const hit = cache.get(cacheKey);
+    if (hit) return send(200, { answer: hit, model, cached: true });
+    recent.push(now);
+
+    const prompt = `FACTS\n${facts}\n\nBACKGROUND\n${BACKGROUND}\n\nQUESTION\n${question}`;
+    const allowedText = `${facts}\n${BACKGROUND}\n${question}`;
+    try {
+      let answer = await callModel(prompt, true);
+      let bad = unsupportedNumbers(answer, allowedText);
+      if (bad.length) {
+        answer = await callModel(
+          `${prompt}\n\nYour previous answer used numbers that are not in FACTS or BACKGROUND (${bad.join(", ")}). Answer again using only numbers given above, or no numbers.`,
+          true,
+        );
+        bad = unsupportedNumbers(answer, allowedText);
+      }
+      if (!answer) return send(502, { error: "The model gave no answer; try rephrasing." });
+      if (bad.length) return send(422, { error: "Couldn't answer using only the numbers shown here. Try rephrasing the question." });
+      if (cache.size > 200) cache.delete(cache.keys().next().value as string);
+      cache.set(cacheKey, answer);
+      return send(200, { answer, model });
+    } catch (e) {
+      const msg = e instanceof Error && e.name === "AbortError" ? "The model took too long; try again." : "The model could not be reached.";
+      return send(502, { error: msg });
+    }
+  };
+
+  return {
+    name: "ask-proxy",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => void handler(req, res, next));
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use((req, res, next) => void handler(req, res, next));
+    },
+  };
+}

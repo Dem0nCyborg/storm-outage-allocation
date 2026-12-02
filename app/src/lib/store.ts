@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ExplainTarget } from "./explain";
 
 // Navigation lives in the URL hash (#/PA/20240809_01) so links work and the browser's back button
 // reverses a zoom. Everything else is UI state.
@@ -42,6 +43,8 @@ interface UI {
   hoverState: string | null;
   focus: string | null; // county fips highlighted across map and panels
   view3d: boolean;
+  explain: { target: ExplainTarget; anchor: { x: number; y: number; w: number; h: number }; from: HTMLElement | null } | null;
+  explainMode: boolean; // `?`: outline everything that can be explained
   menuOpen: boolean;
   theme: Theme;
   set: (p: Partial<Omit<UI, "set">>) => void;
@@ -62,12 +65,14 @@ export const useUI = create<UI>((set) => ({
   hoverState: null,
   focus: null,
   view3d: false,
+  explain: null,
+  explainMode: false,
   menuOpen: false,
   theme: initialTheme(),
   set: (p) => set(p),
 }));
 
-window.addEventListener("hashchange", () => useUI.getState().set({ route: parseHash(), hoverStorm: null, focus: null }));
+window.addEventListener("hashchange", () => useUI.getState().set({ route: parseHash(), hoverStorm: null, focus: null, explain: null }));
 
 export function setTheme(t: Theme) {
   document.documentElement.dataset.theme = t;

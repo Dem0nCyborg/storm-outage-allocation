@@ -84,6 +84,22 @@ copies from `eval_{levels,gaps}_{val,test}.parquet` (main run, headline setting)
 recomputing anything. Its first figure is a labelled illustration (two counties, one
 prediction); every other figure is data.
 
+**Explanations and follow-up questions (2026-12-02).** Clicking a county (row or map), a plan or
+the storm totals opens a plain-language explanation built from that storm's exported numbers at
+the current playback time (`app/src/lib/explain.ts`); no model is involved. Dotted-underlined
+terms open definitions written from the project's results (`app/src/lib/glossary.ts`).
+Optional "Ask a follow-up": a language model (Gemini, default `gemini-3.5-flash`, set by
+`GEMINI_MODEL`) answers through a local proxy that Vite runs under `make app` / `make app-dev`
+(`app/server/ask.ts`). The key is read on the server side from the git-ignored `.env`. The model
+is given only the explanation on screen and a fixed background, and every number in its answer
+must appear there (`app/server/numbers.ts`); otherwise it is asked once more, then the answer is
+refused. Answers are labelled as AI-written; the box is hidden without a key and the demo works
+fully without it. Deviation: this is a live language-model call at runtime. None of the
+project's forecasting or decision models run in the app. Also: plan counters are now driven by
+each county's exported customer-hours and scaled so the end value equals the Phase 6 damage
+exactly (the exported hours are rounded to 0.01 h, which had left gaps of up to ~100
+customer-hours).
+
 **Geometry.** States: TIGER 2023 counties dissolved by state (50 + DC), simplified to 0.02 deg
 (~2 km); NJ, NY and PA from the study counties at 0.001 deg (~100 m), as are the 150 counties;
 coordinates to 4 decimals. About 0.45 MB together before compression.

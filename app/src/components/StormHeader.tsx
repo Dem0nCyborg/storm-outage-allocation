@@ -4,6 +4,7 @@ import { OUT_LABELS } from "../lib/playback";
 import { count, dateRange, int, short } from "../lib/format";
 import { useUI } from "../lib/store";
 import { Segmented } from "./Segmented";
+import { openExplain, Term } from "./Explain";
 
 export function StormHeader({ model, manifest }: { model: StormModel; manifest: Manifest }) {
   const f = model.file;
@@ -20,13 +21,26 @@ export function StormHeader({ model, manifest }: { model: StormModel; manifest: 
       </div>
       <div className="sh-meta">
         <span className="tag" data-test={f.year === 2024 ? "true" : undefined}>
-          {f.year} · {manifest.years[String(f.year)]}
+          {f.year === 2024 ? <Term id="test_year">{`${f.year} · ${manifest.years[String(f.year)]}`}</Term> : `${f.year} · ${manifest.years[String(f.year)]}`}
         </span>
         <span className="tag">{states.join(" · ")}</span>
         <span className="tag">{count(f.counties.fips.length, "county", "counties")}</span>
         <span className="tag">{count(f.noaa.n_events, "NOAA report")}</span>
       </div>
-      <dl className="sh-stats">
+      <dl
+        className="sh-stats"
+        data-explainable="true"
+        role="button"
+        tabIndex={0}
+        aria-label="Storm totals: explain"
+        onClick={(e) => openExplain({ kind: "total" }, e.currentTarget)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openExplain({ kind: "total" }, e.currentTarget);
+          }
+        }}
+      >
         <div>
           <dt>
             <i className="key dot" style={{ background: "var(--ink)" }} />
@@ -58,7 +72,9 @@ export function StormHeader({ model, manifest }: { model: StormModel; manifest: 
             {int(f.total.lgbm)}
           </dd>
         </div>
-        <p className="sh-note muted">Customers out at peak, summed over counties</p>
+        <p className="sh-note muted">
+          <Term id="sum_of_peaks">Customers out at peak, summed over counties</Term> · click for an explanation
+        </p>
       </dl>
     </div>
   );

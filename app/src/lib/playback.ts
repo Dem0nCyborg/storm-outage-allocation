@@ -75,16 +75,26 @@ export function buildModel(s: StormFile, shares: string[]): StormModel {
 }
 
 /** Modelled customer-hours lost up to time t (slots): each county is out at its actual peak from
- *  its observed peak time for the plan's modelled restoration hours (Phase 6 damage model). The
- *  value at the end equals the plan's Phase 6 damage. */
+ *  its observed peak time for the plan's modelled restoration hours (Phase 6 damage model). Built
+ *  from each county's exported customer-hours and scaled so the value at the end equals the plan's
+ *  Phase 6 damage exactly (the exported hours are rounded). */
+const totals = new WeakMap<PlanResult, number>();
 export function customerHours(m: StormModel, plan: PlanResult, t: number): number {
+  let sum = totals.get(plan);
+  if (sum === undefined) {
+    sum = plan.ch.reduce((a, b) => a + b, 0);
+    totals.set(plan, sum);
+  }
+  const scale = sum > 0 ? plan.damage / sum : 0;
   let v = 0;
   const th = t / 4;
   for (let c = 0; c < m.n; c++) {
     const d = th - m.peakSlot[c] / 4;
-    if (d > 0) v += m.out[c] * Math.min(d, plan.hours[c]);
+    if (d <= 0 || plan.ch[c] <= 0) continue;
+    const h = plan.hours[c];
+    v += plan.ch[c] * (h > 0 ? Math.min(d / h, 1) : 1);
   }
-  return v;
+  return v * scale;
 }
 
 /** Customers still out (modelled) at time t under a plan. */

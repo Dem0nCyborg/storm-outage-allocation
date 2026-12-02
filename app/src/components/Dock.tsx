@@ -8,6 +8,7 @@ import { PLAN_COLOR, SHORT, holdsBack } from "../lib/plans";
 import { useUI } from "../lib/store";
 import { Pause, Play, Replay } from "./Icons";
 import { Segmented } from "./Segmented";
+import { openExplain, Term } from "./Explain";
 
 const SHARE_LABEL: Record<string, string> = { "0.25": "¼×", "0.5": "½×", "1": "1×", "2": "2×", "4": "4×" };
 
@@ -29,7 +30,9 @@ export function Dock({ model, clock, manifest, geo }: { model: StormModel; clock
       <div className="dock-plans">
         <div className="budget">
           <div className="budget-text">
-            <span className="label">Mutual-aid crews</span>
+            <span className="label">
+              <Term id="crews">Mutual-aid crews</Term>
+            </span>
             <span className="muted">
               <b className="num">{int(blk.budget)}</b> crews · 1× is what our median forecast needs
             </span>
@@ -213,6 +216,7 @@ function PlanCard({
   const Hm = 78;
   const shapes = geo.local(model.file.counties.fips, W, Hm, 6);
   const numRef = useRef<HTMLSpanElement>(null);
+  const unitRef = useRef<HTMLSpanElement>(null);
   const barRef = useRef<HTMLSpanElement>(null);
   const pathRefs = useRef<(SVGPathElement | null)[]>([]);
   const reserveRef = useRef<HTMLSpanElement>(null);
@@ -221,9 +225,12 @@ function PlanCard({
 
   useEffect(() => {
     let sentShown: boolean | null = null;
+    const firstPeak = Math.min(...model.peakSlot);
     return clock.on((t) => {
       const v = customerHours(model, p, t);
-      if (numRef.current) numRef.current.textContent = int(v);
+      const started = t >= firstPeak;
+      if (numRef.current) numRef.current.textContent = started ? int(v) : "–";
+      if (unitRef.current) unitRef.current.dataset.started = String(started);
       if (barRef.current) barRef.current.style.transform = `scaleX(${Math.max(0.002, v / maxFinal).toFixed(4)})`;
       const sent = hb && t >= model.dispatchSlot;
       if (sent !== sentShown) {
@@ -241,7 +248,23 @@ function PlanCard({
 
   const reservePct = B > 0 ? Math.round((100 * p.reserve) / B) : 0;
   return (
-    <article className="plan" data-plan={k} data-oracle={k === ORACLE ? "true" : undefined} style={{ ["--plan" as string]: color }}>
+    <article
+      className="plan"
+      data-plan={k}
+      data-oracle={k === ORACLE ? "true" : undefined}
+      data-explainable="true"
+      style={{ ["--plan" as string]: color }}
+      role="button"
+      tabIndex={0}
+      aria-label={`${label}: explain this plan`}
+      onClick={(e) => openExplain({ kind: "plan", key: k }, e.currentTarget)}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          openExplain({ kind: "plan", key: k }, e.currentTarget);
+        }
+      }}
+    >
       <header>
         <span className="plan-key" aria-hidden="true" />
         <h3 title={label}>
@@ -256,7 +279,12 @@ function PlanCard({
       </svg>
       <div className="plan-num">
         <span ref={numRef} className="num big" />
-        <span className="muted unit">customer-hours, modelled</span>
+        <span ref={unitRef} className="muted unit" data-started="false">
+          <span className="u-on">
+            <Term id="customer_hours">customer-hours, modelled</Term>
+          </span>
+          <span className="u-off">starts at the first county's peak</span>
+        </span>
       </div>
       <span className="plan-bar" aria-hidden="true">
         <span ref={barRef} />
@@ -266,7 +294,10 @@ function PlanCard({
           <span className="muted">knows the actual outage</span>
         ) : (
           <span className="regret">
-            <b className="num">+{p.regret_pct.toFixed(1)}%</b> <span className="muted">vs hindsight</span>
+            <b className="num">+{p.regret_pct.toFixed(1)}%</b>{" "}
+            <span className="muted">
+              <Term id="hindsight">vs hindsight</Term>
+            </span>
           </span>
         )}
         {hb && (

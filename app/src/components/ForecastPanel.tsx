@@ -3,6 +3,7 @@ import type { Geo } from "../lib/geo";
 import type { Clock, StormModel } from "../lib/playback";
 import { pct } from "../lib/format";
 import { useUI } from "../lib/store";
+import { openExplain, Term } from "./Explain";
 
 // County forecast vs actual. The bar is the forecast range (Phase 3 quantiles: 5–95% light,
 // 25–75% darker, median tick), the diamond is LightGBM's point forecast, and the white dot is the
@@ -101,6 +102,17 @@ export function ForecastPanel({ model, clock, geo }: { model: StormModel; clock:
             key={r.fips}
             ref={(el) => void (rowEls.current[k] = el)}
             className="fc-row"
+            data-explainable="true"
+            role="button"
+            tabIndex={0}
+            aria-label={`${r.name}: explain`}
+            onClick={(e) => openExplain({ kind: "county", fips: r.fips }, e.currentTarget)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                openExplain({ kind: "county", fips: r.fips }, e.currentTarget);
+              }
+            }}
             data-focus={focus === r.fips ? "true" : undefined}
             onPointerEnter={() => set({ focus: r.fips })}
             onPointerLeave={() => set({ focus: null })}
@@ -144,13 +156,13 @@ function Legend() {
           <rect x="10" y="3" width="14" height="6" rx="1" fill="var(--ours)" opacity="0.75" />
           <rect x="16" y="1" width="2" height="10" rx="1" fill="var(--text-1)" />
         </svg>
-        Our range: 5–95%, 25–75%, median
+        <Term id="range">Our range: 5–95%, 25–75%, median</Term>
       </span>
       <span className="lg">
         <svg width="12" height="12" aria-hidden="true">
           <rect x="2.5" y="2.5" width="7" height="7" transform="rotate(45 6 6)" fill="var(--lgbm)" />
         </svg>
-        LightGBM point forecast
+        <Term id="lightgbm">LightGBM point forecast</Term>
       </span>
       <span className="lg">
         <svg width="12" height="12" aria-hidden="true">
