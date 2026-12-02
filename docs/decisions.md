@@ -12,6 +12,102 @@ Alternative considered: ... and why not.
 
 ---
 
+## 2026-11-30 — Phase 9 live demo: a static web app instead of Streamlit, fed by precomputed JSON (`config/demo.yaml`, `src/outage/demo/export.py`, `make demo-data`)
+Logged before any app code is written.
+
+**Framework (deviation from roadmap 13.2, which locked Streamlit).** The demo is a static web
+app: Vite + React + TypeScript; d3-geo drawing the US, state and county maps as SVG; GSAP for
+the camera zoom into a state and the storm playback timeline; Motion for component transitions;
+three.js loaded only for an optional 3D view of the counties; Lenis only on the scrolling "how it
+works" section under the app. Why: Streamlit reruns the script and redraws the page on every
+interaction, so an animated, interruptible zoom or a 60 fps playback is not possible; Community
+Cloud puts idle apps to sleep (a cold start in front of an audience); and nothing needs Python
+at runtime once everything is precomputed. Alternative considered: a Streamlit wrapper around
+the same page as a custom component: still an iframe inside Streamlit's frame with the cold
+start; kept only as a fallback. `make app` builds the page and serves it locally; hosting is
+decided later (any static host, from a private repo too).
+
+**Data.** The app never fits, samples or optimizes. `make demo-data` (on the machine with the
+models) writes JSON to `app/public/data/`: JSON rather than the roadmap's parquet because the
+browser reads it natively (parquet would need a ~1 MB WebAssembly reader). What it holds:
+- every storm of the decision blocks (2+ counties): 2023 (validation) and 2024 (test, labelled
+  "held out" in the app);
+- per county: the Phase 3 declared marginal's quantiles (`lgbmq_full_log_qavg_cp`, the ones
+  Phase 6 used; the app shows 5-95% with 25-75% inside and the median), the LightGBM point
+  forecast, the actual peak and the actual outage every 15 minutes (EAGLE-I grid, storm window
+  of `config/targets.yaml`, missing kept as missing);
+- the storm-total forecast range: quantiles of the storm total over the 1,000 copula scenarios
+  of Phase 6 (same seed);
+- plans, recomputed with the Phase 6 code and inputs at e = 0.6, `cox_ph`, recourse value 0.5,
+  truth = model hours (the Phase 6 main run), at all five budget shares: hindsight (reference),
+  `dist_copula` pre-positioned ("our forecast range"), `point_lgbm` and `population` ("standard
+  plans"), `dist_copula` with recourse ("our range, holding crews back"), `wait_and_see`. Per
+  county: crews placed, crews sent after the peaks, modelled restoration hours, customer-hours.
+  **Check:** every plan's regret must equal the stored `decision_regret_{val,test}` row (to
+  1e-6 percentage points), and the reserve share and budget too; the export stops otherwise.
+  *Amended after the first run:* one hold-back plan (20230401_01, budget share 4,
+  `dist_copula` with recourse) came out 7e-6 pp from the stored value (25.186498 vs 25.186491,
+  relative 3e-7): SLSQP stops at ftol 1e-10, so a rerun can land a hair apart; the
+  pre-positioned plans are exact. The check now uses the Phase 7 crew-map rule,
+  `isclose(rtol 1e-6, atol 1e-6)`, collects every gap rather than stopping at the first, and
+  writes the largest gaps to `manifest.json`. A verification tolerance, not a model setting.
+
+**Customer-hour counters are modelled, and labelled so.** They are the Phase 6 damage model:
+county c loses O_c x hours_c (actual peak customers out x modelled restoration hours given the
+crews at work). The app plays each county back as O_c customers out from its observed peak time
+(the 15-minute slot of the largest value inside its label window) for hours_c hours, so the
+counters reach exactly the Phase 6 customer-hours at the end (checked in the export). The
+actual outage curve on the map is observed data; the counters are not.
+*Amended after the first run:* the first export searched each county's whole label window for
+its peak slot and so sometimes found a later, unrelated outage (a third of counties off by more
+than 0.1 pp, up to 65 pp). The peak time now comes from Phase 1 (`labels.parquet`, searched from
+the label start to a few hours after the last event), whose peaks equal the panel's exactly;
+the export stops unless the series at that time equals the panel's peak for every county.
+
+**2024.** Nothing is tuned or chosen in this phase; the app re-displays stored results, with the
+year shown on every storm. Storm lists, layout and defaults were decided without looking at
+individual 2024 storms.
+
+**App.** Plan colours are the report figures' (validated all pairs on both themes): our range
+blue (both modes, the hold-back plan marked by its label and a hatched key), LightGBM orange,
+hold-everything-back aqua, population grey; the actual outage and the hindsight plan in the text
+colour. The US view's headline is computed in the browser from each storm's exported damages
+(sum of excess over the hindsight plan / sum of the hindsight plan) and equals Phase 7's total
+regret (2024: 57.6, 38.6, 38.1, 19.1, 18.3; checked against the exported files).
+
+**Additions (2026-12-02).** The outage map uses the reference palette's magenta ramp (slot 5,
+used by no plan; the grey ramp was hard to read), monotone in lightness in both themes. A 3D view
+raises each storm county by its share out (square-root scale, labelled) in the same ramp. A "How
+it works" page explains the method on one 2024 storm (20240809_01, the Phase 7 crew-map storm)
+and quotes Phase 7's headline levels and money-chart gaps from `results.json`, which the export
+copies from `eval_{levels,gaps}_{val,test}.parquet` (main run, headline setting) without
+recomputing anything. Its first figure is a labelled illustration (two counties, one
+prediction); every other figure is data.
+
+**Explanations and follow-up questions (2026-12-02).** Clicking a county (row or map), a plan or
+the storm totals opens a plain-language explanation built from that storm's exported numbers at
+the current playback time (`app/src/lib/explain.ts`); no model is involved. Dotted-underlined
+terms open definitions written from the project's results (`app/src/lib/glossary.ts`).
+Optional "Ask a follow-up": a language model (Gemini; `GEMINI_MODEL` lists models in order,
+default `gemini-3.5-flash-lite`, then `gemini-3.5-flash`, then `gemini-flash-lite-latest`; a busy model is skipped for 90 s and one
+whose free daily quota is used up for an hour; 3.8 Flash was dropped after timeouts and a 20-a-day
+free quota) answers through a local proxy that Vite runs under `make app` / `make app-dev`
+(`app/server/ask.ts`). The key is read on the server side from the git-ignored `.env`. The model
+is given only the explanation on screen and a fixed background, and every number in its answer
+must appear there (`app/server/numbers.ts`); otherwise it is asked once more, then the answer is
+refused. Verdicts computed from the data (accuracy, crews well placed or wasted) are part of the
+explanation, so the model judges from them rather than doing arithmetic; the last four questions
+and answers about the same item are sent as context. Answers are labelled as AI-written; the box is hidden without a key and the demo works
+fully without it. Deviation: this is a live language-model call at runtime. None of the
+project's forecasting or decision models run in the app. Also: plan counters are now driven by
+each county's exported customer-hours and scaled so the end value equals the Phase 6 damage
+exactly (the exported hours are rounded to 0.01 h, which had left gaps of up to ~100
+customer-hours).
+
+**Geometry.** States: TIGER 2023 counties dissolved by state (50 + DC), simplified to 0.02 deg
+(~2 km); NJ, NY and PA from the study counties at 0.001 deg (~100 m), as are the 150 counties;
+coordinates to 4 decimals. About 0.45 MB together before compression.
+
 ## 2026-11-30 — Phase 7 results: full evaluation and the one-time failure test (`docs/results.md`, `failure_final_summary_test.parquet`)
 Run on Chandan's Mac after the design (`6f879c4`) and the code (`c9af57f`) were pushed:
 `make test` (359 + 19 passed), `make results`, `make failure`, `make final-failure

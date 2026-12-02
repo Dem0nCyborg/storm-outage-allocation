@@ -1,4 +1,4 @@
-.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan era5 era5-plan grids train quantile cnn final-dist copula final-copula restoration final-restoration decision final-decision results failure final-failure crew-maps eval figures all app
+.PHONY: setup test lint fmt download noaa tiger convert-eaglei sanity data weather weather-plan era5 era5-plan grids train quantile cnn final-dist copula final-copula restoration final-restoration decision final-decision results failure final-failure crew-maps demo-data eval figures all app app-dev
 
 PY := uv run python
 
@@ -101,6 +101,9 @@ final-failure:    ## ONE-TIME 2024 test of the Phase 7 failure hypotheses (after
 crew-maps:        ## Phase 7 crew maps of four storms (needs the Phase 3-5 models; ~1-2 min)
 	$(PY) -m outage.viz.crew_maps $(ARGS)
 
+demo-data:        ## Phase 9 demo files -> app/public/data (plans checked vs Phase 6; needs the models)
+	$(PY) -m outage.demo.export $(ARGS)
+
 eval:             ## storm bootstrap + robustness reruns on 2023 (`make eval ARGS=--quick` skips robustness)
 	$(PY) scripts/run_experiment.py $(ARGS)
 
@@ -110,5 +113,8 @@ figures:          ## SHAP, predicted-vs-actual maps, playback pages, storm MP4, 
 all: train eval figures   ## the whole Phase 2 + 3 chain after `make data`
 
 # ---------- later phases (placeholders) ----------
-app:
-	uv run streamlit run app/streamlit_app.py
+app:              ## Phase 9 demo: build and serve on http://localhost:4173 (needs Node 20+ and `make demo-data`)
+	cd app && npm ci && npm run build && npm run preview
+
+app-dev:          ## Phase 9 demo with hot reload on http://localhost:5173
+	cd app && npm install && npm run dev
