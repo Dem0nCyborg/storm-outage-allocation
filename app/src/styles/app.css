@@ -2205,3 +2205,13 @@ code {
   border-radius: 18px 18px 0 0;
   padding-bottom: env(safe-area-inset-bottom);
 }
+
+.ask-turn {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.ask-turn:last-of-type {
+  border-bottom: 0;
+}

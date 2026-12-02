@@ -154,50 +154,63 @@ export function ExplainPanel({ model, clock, geo, manifest }: { model: StormMode
   );
 }
 
+interface Turn {
+  q: string;
+  a?: string;
+  error?: string;
+  model?: string;
+}
+
 function Ask({ explanation, stormId }: { explanation: Explanation; stormId: string }) {
   const [status, setStatus] = useState<{ enabled: boolean; model?: string; models?: string[] } | null>(null);
   const [q, setQ] = useState("");
-  const [state, setState] = useState<{ busy: boolean; answer?: string; error?: string; asked?: string; model?: string }>({
-    busy: false,
-  });
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [busy, setBusy] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => void getAskStatus().then(setStatus), []);
+  useEffect(() => endRef.current?.scrollIntoView({ block: "nearest" }), [turns.length, busy]);
   if (!status?.enabled) return null;
 
   const ask = async (question: string) => {
     const text = question.trim();
-    if (!text || state.busy) return;
-    setState({ busy: true, asked: text });
+    if (!text || busy) return;
+    const history = turns.filter((t) => t.a).map((t) => ({ q: t.q, a: t.a! }));
+    setTurns((ts) => [...ts, { q: text }]);
+    setBusy(true);
+    setQ("");
+    let turn: Turn;
     try {
       const r = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           question: text,
+          history,
           storm: stormId,
           context: { title: explanation.title, kind: explanation.kicker, paragraphs: explanation.paragraphs, facts: explanation.facts },
         }),
       });
       const j = await r.json();
-      setState(
-        r.ok
-          ? { busy: false, answer: j.answer, asked: text, model: j.model }
-          : { busy: false, error: j.error ?? "No answer.", asked: text },
-      );
+      turn = r.ok ? { q: text, a: j.answer, model: j.model } : { q: text, error: j.error ?? "No answer." };
     } catch {
-      setState({ busy: false, error: "The answer service is not reachable.", asked: text });
+      turn = { q: text, error: "The answer service is not reachable." };
     }
-    setQ("");
+    setTurns((ts) => [...ts.slice(0, -1), turn]);
+    setBusy(false);
   };
 
   return (
     <div className="ask">
       <div className="ask-head">
         <span>Ask a follow-up</span>
-        <span className="ask-badge" title={`Answers come from Gemini (${(status.models ?? [status.model]).join(", ")}, in that order), given only the numbers above`}>
+        <span
+          className="ask-badge"
+          title={`Answers come from Gemini (${(status.models ?? [status.model]).join(", ")}, in that order), given only the numbers above`}
+        >
           AI · Gemini
         </span>
       </div>
-      {!state.answer && !state.busy && (
+      {turns.length === 0 && (
         <div className="ask-chips">
           {explanation.suggestions.map((s) => (
             <button key={s} className="chip" onClick={() => ask(s)}>
@@ -206,24 +219,27 @@ function Ask({ explanation, stormId }: { explanation: Explanation; stormId: stri
           ))}
         </div>
       )}
-      {state.asked && (state.busy || state.answer || state.error) && <p className="ask-q">{state.asked}</p>}
-      {state.busy && (
-        <div className="ask-loading" aria-busy="true">
-          <span className="sk" />
-          <span className="sk" />
+      {turns.map((t, i) => (
+        <div key={i} className="ask-turn">
+          <p className="ask-q">{t.q}</p>
+          {t.a && (
+            <div className="ask-a" aria-live="polite">
+              {t.a.split(/\n{2,}/).map((p, k) => (
+                <p key={k}>{p}</p>
+              ))}
+              <span className="ask-note">AI-written by {t.model}; every number in it was checked against the numbers above.</span>
+            </div>
+          )}
+          {t.error && <p className="ask-err">{t.error}</p>}
+          {!t.a && !t.error && busy && (
+            <div className="ask-loading" aria-busy="true">
+              <span className="sk" />
+              <span className="sk" />
+            </div>
+          )}
         </div>
-      )}
-      {state.answer && (
-        <div className="ask-a" aria-live="polite">
-          {state.answer.split(/\n{2,}/).map((p, i) => (
-            <p key={i}>{p}</p>
-          ))}
-          <span className="ask-note">
-            AI-written by {state.model ?? status.model} from the numbers above; every number in it was checked against them.
-          </span>
-        </div>
-      )}
-      {state.error && <p className="ask-err">{state.error}</p>}
+      ))}
+      <div ref={endRef} />
       <form
         className="ask-form"
         onSubmit={(ev) => {
@@ -234,12 +250,12 @@ function Ask({ explanation, stormId }: { explanation: Explanation; stormId: stri
         <input
           value={q}
           onChange={(ev) => setQ(ev.target.value)}
-          placeholder="Ask about this, in your own words…"
+          placeholder={turns.length ? "Ask another question…" : "Ask about this, in your own words…"}
           maxLength={300}
           aria-label="Your question"
-          disabled={state.busy}
+          disabled={busy}
         />
-        <button className="btn" type="submit" disabled={state.busy || !q.trim()}>
+        <button className="btn" type="submit" disabled={busy || !q.trim()}>
           Ask
         </button>
       </form>
