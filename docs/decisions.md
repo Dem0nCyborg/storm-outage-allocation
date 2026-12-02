@@ -88,12 +88,16 @@ prediction); every other figure is data.
 the storm totals opens a plain-language explanation built from that storm's exported numbers at
 the current playback time (`app/src/lib/explain.ts`); no model is involved. Dotted-underlined
 terms open definitions written from the project's results (`app/src/lib/glossary.ts`).
-Optional "Ask a follow-up": a language model (Gemini, default `gemini-3.5-flash`, set by
-`GEMINI_MODEL`) answers through a local proxy that Vite runs under `make app` / `make app-dev`
+Optional "Ask a follow-up": a language model (Gemini; `GEMINI_MODEL` lists models in order,
+default `gemini-3.5-flash-lite`, then `gemini-3.5-flash`; a busy model is skipped for 90 s and one
+whose free daily quota is used up for an hour; 3.8 Flash was dropped after timeouts and a 20-a-day
+free quota) answers through a local proxy that Vite runs under `make app` / `make app-dev`
 (`app/server/ask.ts`). The key is read on the server side from the git-ignored `.env`. The model
 is given only the explanation on screen and a fixed background, and every number in its answer
 must appear there (`app/server/numbers.ts`); otherwise it is asked once more, then the answer is
-refused. Answers are labelled as AI-written; the box is hidden without a key and the demo works
+refused. Verdicts computed from the data (accuracy, crews well placed or wasted) are part of the
+explanation, so the model judges from them rather than doing arithmetic; the last four questions
+and answers about the same item are sent as context. Answers are labelled as AI-written; the box is hidden without a key and the demo works
 fully without it. Deviation: this is a live language-model call at runtime. None of the
 project's forecasting or decision models run in the app. Also: plan counters are now driven by
 each county's exported customer-hours and scaled so the end value equals the Phase 6 damage
