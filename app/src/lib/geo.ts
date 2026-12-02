@@ -23,6 +23,8 @@ export interface Geo {
   usBBox: BBox;
   /** County outline paths in a local box, for the small plan maps. */
   local: (fips: string[], w: number, h: number, pad?: number) => { fips: string; d: string }[];
+  /** A county's polygons in world units: [polygon][ring][point], ring 0 the outline. */
+  polygons: (fips: string) => [number, number][][][];
 }
 
 export function buildGeo(boot: Boot): Geo {
@@ -69,7 +71,21 @@ export function buildGeo(boot: Boot): Geo {
     return out;
   };
 
-  return { states, counties, county, stateByAbbr, usBBox, local };
+  const byFips = new Map(boot.counties.features.map((f) => [f.properties.fips, f]));
+  const polyCache = new Map<string, [number, number][][][]>();
+  const polygons = (fips: string) => {
+    const hit = polyCache.get(fips);
+    if (hit) return hit;
+    const g = byFips.get(fips)?.geometry;
+    const polys = !g ? [] : g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : [];
+    const out = polys.map((rings) =>
+      rings.map((ring) => ring.map((pt) => proj(pt as [number, number]) ?? [0, 0]) as [number, number][]),
+    );
+    polyCache.set(fips, out);
+    return out;
+  };
+
+  return { states, counties, county, stateByAbbr, usBBox, local, polygons };
 }
 
 export function union(boxes: BBox[]): BBox {

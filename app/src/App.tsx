@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { CommandMenu } from "./components/CommandMenu";
 import { Dock } from "./components/Dock";
 import { ForecastPanel } from "./components/ForecastPanel";
@@ -14,6 +14,9 @@ import { buildGeo } from "./lib/geo";
 import { computeLayout } from "./lib/layout";
 import { buildModel, Clock, type StormModel } from "./lib/playback";
 import { reducedMotion, up, useUI } from "./lib/store";
+
+const Map3D = lazy(() => import("./components/Map3D"));
+const Story = lazy(() => import("./components/Story"));
 
 const panelIn = {
   initial: { opacity: 0, x: 24, filter: "blur(2px)" },
@@ -31,6 +34,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [size, setSize] = useState({ W: window.innerWidth, H: window.innerHeight });
   const route = useUI((s) => s.route);
+  const view3d = useUI((s) => s.view3d);
   const [model, setModel] = useState<StormModel | null>(null);
   const [stormError, setStormError] = useState<string | null>(null);
 
@@ -93,7 +97,8 @@ export function App() {
         e.preventDefault();
         clock.pause();
         clock.seek(clock.t + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 24 : 4));
-      } else if (e.key === "Home") clock.seek(0);
+      } else if (e.key === "v" || e.key === "V") st.set({ view3d: !st.view3d });
+      else if (e.key === "Home") clock.seek(0);
       else if (e.key === "End") clock.seek(clock.horizon);
       else if (/^[1-5]$/.test(e.key)) {
         const s = boot.manifest.budget_shares[Number(e.key) - 1];
@@ -126,6 +131,7 @@ export function App() {
         className="app"
         data-view={view}
         data-compact={layout.compact ? "true" : undefined}
+        data-3d={view === "storm" && view3d && ready ? "true" : undefined}
         style={{
           ["--panel-w" as string]: `${layout.panelW}px`,
           ["--dock-h" as string]: `${layout.dockH}px`,
@@ -137,6 +143,12 @@ export function App() {
           <MapStage geo={geo} storms={boot.storms} layout={layout} model={ready ? model : null} clock={ready ? clock : null} />
         ) : (
           <div className="map-skeleton" aria-hidden="true" />
+        )}
+
+        {view === "storm" && view3d && ready && geo && (
+          <Suspense fallback={<div className="map3d-loading">Loading 3D view…</div>}>
+            <Map3D model={model!} clock={clock!} geo={geo} rect={layout.stage3d} focus={layout.safe.storm} />
+          </Suspense>
         )}
 
         <AnimatePresence mode="popLayout">
@@ -171,6 +183,12 @@ export function App() {
             </motion.div>
           )}
         </AnimatePresence>
+
+        {boot && geo && route.how && (
+          <Suspense fallback={<div className="story story-loading" />}>
+            <Story boot={boot} geo={geo} />
+          </Suspense>
+        )}
 
         {boot && <CommandMenu storms={boot.storms} />}
         <TooltipLayer />

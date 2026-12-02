@@ -125,3 +125,59 @@ def test_index_row_carries_headline_damage_and_regret():
     row = ex.index_row(rec, 1.0)
     assert row["damage"] == {"oracle": 10.0, "dist_copula|recourse": 12.0}
     assert row["states"] == ["NJ", "PA"] and row["pred_med"] == 2
+
+
+def test_results_summary_copies_the_stored_phase7_rows(tmp_path, monkeypatch):
+    common = {
+        "run": "main",
+        "elasticity": 0.6,
+        "budget_kind": "share",
+        "budget": 1.0,
+        "restoration": "cox_ph",
+        "lambda_mult": 1.0,
+        "delta": 0.5,
+        "truth": "model",
+        "n_storms": 3,
+    }
+    other = {**common, "run": "delta", "delta": 0.25}
+    lv = pd.DataFrame(
+        [
+            {
+                **common,
+                "name": "dist_copula|recourse",
+                "total_regret_pct": 18.33,
+                "lo": 15.9,
+                "hi": 20.5,
+            },
+            {
+                **other,
+                "name": "dist_copula|recourse",
+                "total_regret_pct": 99.0,
+                "lo": 0.0,
+                "hi": 1.0,
+            },
+        ]
+    )
+    gp = pd.DataFrame(
+        [
+            {
+                **common,
+                "model": m,
+                "reference": r,
+                "rel_pct": -4.03,
+                "rel_lo": -6.0,
+                "rel_hi": -2.0,
+                "verdict": "model better",
+            }
+            for m, r in ex.MONEY_PAIRS
+        ]
+    )
+    lv.to_parquet(tmp_path / "eval_levels_test.parquet")
+    gp.to_parquet(tmp_path / "eval_gaps_test.parquet")
+    monkeypatch.setattr(ex.paths, "METRICS_DIR", tmp_path)
+    out = ex.results_summary(["test"])["2024"]
+    assert out["n_storms"] == 3
+    assert out["levels"] == [
+        {"plan": "dist_copula|recourse", "share": 1.0, "pct": 18.33, "lo": 15.9, "hi": 20.5}
+    ]
+    assert len(out["gaps"]) == 3 and out["gaps"][2]["rel"] == -4.03

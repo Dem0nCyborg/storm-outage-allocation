@@ -26,6 +26,9 @@ export function MapStage({ geo, storms, layout, model, clock }: Props) {
   const year = useUI((s) => s.year);
   const hoverState = useUI((s) => s.hoverState);
   const first = useRef(true);
+  const kRef = useRef(1);
+  const nowRefs = useRef<(SVGGElement | null)[]>([]);
+  const placeNow = useRef<() => void>(() => {});
   const [hoverFips, setHoverFips] = useState<Set<string>>(new Set());
 
   const view = route.storm ? "storm" : route.state ? "state" : "us";
@@ -39,6 +42,8 @@ export function MapStage({ geo, storms, layout, model, clock }: Props) {
   useEffect(() => {
     attachCamera(gRef.current);
     const off = onZoom((k) => {
+      kRef.current = k;
+      placeNow.current();
       labelRefs.current.forEach((g, abbr) => {
         const s = geo.stateByAbbr.get(abbr)!;
         g.setAttribute("transform", `translate(${s.centroid[0]},${s.centroid[1]}) scale(${1 / k})`);
@@ -84,8 +89,66 @@ export function MapStage({ geo, storms, layout, model, clock }: Props) {
     if (!model || !clock) return;
     const els = model.file.counties.fips.map((f) => countyRefs.current.get(f) ?? null);
     const last = new Int8Array(model.n).fill(-2);
+    const cust = model.file.counties.customers;
+    let shown: { c: number; v: number }[] = [];
+    let shownKey = "";
+    // Place the "hardest hit now" labels at their counties, counter-scaled to stay 12px on
+    // screen, nudged apart when they would overlap.
+    placeNow.current = () => {
+      const k = kRef.current;
+      const boxes: [number, number, number, number][] = [];
+      nowRefs.current.forEach((g, j) => {
+        if (!g) return;
+        const it = shown[j];
+        if (!it) {
+          g.setAttribute("data-on", "false");
+          return;
+        }
+        const [cx, cy] = geo.county.get(model.file.counties.fips[it.c])!.centroid;
+        const w = Number(g.dataset.w || 80);
+        let sx = cx * k;
+        let sy = cy * k;
+        for (let tries = 0; tries < 4; tries++) {
+          const hit = boxes.find(([bx, by, bw]) => Math.abs(bx - sx) < (bw + w) / 2 + 4 && Math.abs(by - sy) < 24);
+          if (!hit) break;
+          sy = hit[1] + 26;
+        }
+        boxes.push([sx, sy, w, 22]);
+        g.setAttribute("transform", `translate(${(sx / k).toFixed(2)},${(sy / k).toFixed(2)}) scale(${1 / k})`);
+        g.setAttribute("data-on", "true");
+      });
+    };
     const off = clock.on((t) => {
       const i = Math.min(Math.floor(t), model.slots - 1);
+      const now: { c: number; v: number }[] = [];
+      for (let c = 0; c < model.n; c++) {
+        const v = model.frac[c][i];
+        if (v >= 100) now.push({ c, v });
+      }
+      now.sort((a, b) => b.v * cust[b.c] - a.v * cust[a.c]);
+      shown = now.slice(0, 3);
+      const key = shown.map((x) => `${x.c}:${Math.round(x.v / 10)}`).join("|");
+      if (key !== shownKey) {
+        shownKey = key;
+        shown.forEach((x, j) => {
+          const g = nowRefs.current[j];
+          if (!g) return;
+          const name = geo.county.get(model.file.counties.fips[x.c])!.p.name;
+          const tn = g.querySelector<SVGTextElement>(".nl-name")!;
+          const tv = g.querySelector<SVGTextElement>(".nl-val")!;
+          tn.textContent = name;
+          tv.textContent = pct(x.v / 10_000);
+          const wn = tn.getComputedTextLength();
+          tv.setAttribute("x", String(-((wn + tv.getComputedTextLength() + 6) / 2) + wn + 6));
+          tn.setAttribute("x", String(-((wn + tv.getComputedTextLength() + 6) / 2)));
+          const w = wn + tv.getComputedTextLength() + 6 + 20;
+          g.dataset.w = String(w);
+          const r = g.querySelector("rect")!;
+          r.setAttribute("x", String(-w / 2));
+          r.setAttribute("width", String(w));
+        });
+        placeNow.current();
+      }
       for (let c = 0; c < model.n; c++) {
         const v = model.frac[c][i];
         const b = v < 0 ? -1 : outBin(v / 10_000);
@@ -97,9 +160,12 @@ export function MapStage({ geo, storms, layout, model, clock }: Props) {
     });
     return () => {
       off();
+      shown = [];
+      placeNow.current();
+      placeNow.current = () => {};
       els.forEach((e) => e && (e.style.fill = ""));
     };
-  }, [model, clock]);
+  }, [model, clock, geo]);
 
   const countyTip = (fips: string, e: React.PointerEvent) => {
     const c = geo.county.get(fips)!;
@@ -221,6 +287,15 @@ export function MapStage({ geo, storms, layout, model, clock }: Props) {
         <g className="state-lines" aria-hidden="true">
           {geo.states.map((st) => (
             <path key={st.id} d={st.d} data-modelled={st.p.modelled ? "true" : "false"} />
+          ))}
+        </g>
+        <g className="now-labels" aria-hidden="true">
+          {[0, 1, 2].map((j) => (
+            <g key={j} ref={(el) => void (nowRefs.current[j] = el)} data-on="false" className="nl">
+              <rect y={-11} height={22} rx={11} />
+              <text className="nl-name" y={4} />
+              <text className="nl-val" y={4} />
+            </g>
           ))}
         </g>
         <g className="state-labels" aria-hidden="true">

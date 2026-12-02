@@ -6,6 +6,7 @@ JSON files this module writes to ``app/public/data/``:
 * ``manifest.json``   what was exported, from which commit and configs, and the checks run
 * ``geo/states.json``  US states (GeoJSON, lon/lat); NJ, NY and PA marked as modelled
 * ``geo/counties.json`` the 150 study counties with names and customer counts
+* ``results.json``     Phase 7 headline levels and money-chart gaps (copied, for the story page)
 * ``storms.json``      one row per storm (2023 and 2024, 2+ counties): dates, states, type,
   size, the storm-total forecast range and every plan's headline regret
 * ``storms/<id>.json`` per storm: the county forecasts (Phase 3 quantiles, LightGBM point),
@@ -356,6 +357,61 @@ def index_row(rec: dict, headline_share: float) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------------- results
+
+# Phase 7's money-chart comparisons (model, reference), as the app's story page quotes them.
+MONEY_PAIRS = [
+    ("dist_copula|prepositioned", "point_median|prepositioned"),
+    ("dist_copula|prepositioned", "point_lgbm|prepositioned"),
+    ("dist_copula|recourse", "wait_and_see|recourse"),
+]
+
+
+def _headline_rows(d: pd.DataFrame) -> pd.DataFrame:
+    dcfg, h = load_decision(), load_report().headline
+    m = (
+        (d["run"] == "main")
+        & (d["budget_kind"] == "share")
+        & np.isclose(d["elasticity"], h.elasticity)
+        & (d["restoration"] == h.restoration)
+        & np.isclose(d["lambda_mult"], 1.0)
+        & np.isclose(d["delta"], dcfg.recourse_value)
+        & (d["truth"] == "model")
+    )
+    return d[m]
+
+
+def results_summary(blocks: list[str]) -> dict:
+    """Phase 7 levels (total regret %, 95% storm interval) and money-chart gaps per budget share,
+    copied from results/metrics/eval_{levels,gaps}_{val,test}.parquet (nothing recomputed)."""
+    out = {}
+    for b in blocks:
+        lv = _headline_rows(pd.read_parquet(paths.METRICS_DIR / f"eval_levels_{b}.parquet"))
+        gp = _headline_rows(pd.read_parquet(paths.METRICS_DIR / f"eval_gaps_{b}.parquet"))
+        levels = [
+            {"plan": r.name_, "share": float(r.budget), "pct": _r(r.total_regret_pct, 2),
+             "lo": _r(r.lo, 2), "hi": _r(r.hi, 2)}
+            for r in lv.rename(columns={"name": "name_"}).itertuples()
+        ]  # fmt: skip
+        gaps = []
+        for model, ref in MONEY_PAIRS:
+            g = gp[(gp["model"] == model) & (gp["reference"] == ref)].sort_values("budget")
+            if g.empty:
+                raise KeyError(f"no stored Phase 7 gap for {model} vs {ref} ({b})")
+            gaps += [
+                {"model": model, "reference": ref, "share": float(r.budget),
+                 "rel": _r(r.rel_pct, 2), "lo": _r(r.rel_lo, 2), "hi": _r(r.rel_hi, 2),
+                 "verdict": str(r.verdict)}
+                for r in g.itertuples()
+            ]  # fmt: skip
+        out[str(BLOCK_YEAR[b])] = {
+            "n_storms": int(lv["n_storms"].iloc[0]),
+            "levels": levels,
+            "gaps": gaps,
+        }
+    return out
+
+
 # ---------------------------------------------------------------------------------- geometry
 
 
@@ -514,6 +570,7 @@ def export(blocks: list[str], out_dir: Path = OUT_DIR, processes: int | None = N
         state_geojson(demo.simplify_states_deg, demo.simplify_counties_deg, demo.coord_decimals),
         out_dir / "geo" / "states.json",
     )
+    sizes += _dump(results_summary(blocks), out_dir / "results.json")
     index.sort(key=lambda r: r["start"])
     sizes += _dump(index, out_dir / "storms.json")
     manifest = {

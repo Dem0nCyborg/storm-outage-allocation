@@ -6,23 +6,26 @@ import { create } from "zustand";
 export interface Route {
   state: string | null; // NJ | NY | PA
   storm: string | null;
+  how: boolean; // the "How it works" page
 }
 
 export function parseHash(h = location.hash): Route {
   const [, st, storm] = h.replace(/^#/, "").split("/");
+  if (st === "how") return { state: null, storm: null, how: true };
   const state = st && ["NJ", "NY", "PA"].includes(st.toUpperCase()) ? st.toUpperCase() : null;
-  return { state, storm: state && storm ? storm : null };
+  return { state, storm: state && storm ? storm : null, how: false };
 }
 
 export function go(r: Partial<Route>) {
-  const next = { ...parseHash(), ...r };
-  const h = next.state ? `#/${next.state}${next.storm ? `/${next.storm}` : ""}` : "#/";
+  const next = { ...parseHash(), how: false, ...r };
+  const h = next.how ? "#/how" : next.state ? `#/${next.state}${next.storm ? `/${next.storm}` : ""}` : "#/";
   if (h !== location.hash) location.hash = h;
 }
 
 export function up() {
   const r = parseHash();
-  if (r.storm) go({ storm: null });
+  if (r.how) go({ how: false, state: null, storm: null });
+  else if (r.storm) go({ storm: null });
   else if (r.state) go({ state: null, storm: null });
 }
 
@@ -38,6 +41,7 @@ interface UI {
   hoverStorm: string | null;
   hoverState: string | null;
   focus: string | null; // county fips highlighted across map and panels
+  view3d: boolean;
   menuOpen: boolean;
   theme: Theme;
   set: (p: Partial<Omit<UI, "set">>) => void;
@@ -57,6 +61,7 @@ export const useUI = create<UI>((set) => ({
   hoverStorm: null,
   hoverState: null,
   focus: null,
+  view3d: false,
   menuOpen: false,
   theme: initialTheme(),
   set: (p) => set(p),

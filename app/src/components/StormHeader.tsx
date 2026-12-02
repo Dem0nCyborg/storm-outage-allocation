@@ -2,6 +2,8 @@ import type { Manifest } from "../lib/data";
 import type { StormModel } from "../lib/playback";
 import { OUT_LABELS } from "../lib/playback";
 import { count, dateRange, int, short } from "../lib/format";
+import { useUI } from "../lib/store";
+import { Segmented } from "./Segmented";
 
 export function StormHeader({ model, manifest }: { model: StormModel; manifest: Manifest }) {
   const f = model.file;
@@ -63,9 +65,28 @@ export function StormHeader({ model, manifest }: { model: StormModel; manifest: 
 }
 
 export function OutLegend() {
+  const view3d = useUI((s) => s.view3d);
+  const set = useUI((s) => s.set);
   return (
     <div className="out-legend" aria-label="Map legend">
-      <span className="ol-title">Customers without power, share of county · observed</span>
+      <div className="ol-head">
+        <span className="ol-title">
+          Customers without power, share of county (observed)
+          {view3d && <span className="muted"> · height: square-root scale</span>}
+        </span>
+        <span className="ol-toggle" title="Toggle the 3D view · V">
+          <Segmented
+            label="Map view"
+            size="sm"
+            value={view3d ? "3d" : "2d"}
+            onChange={(v) => set({ view3d: v === "3d" })}
+            options={[
+              { v: "2d", label: "2D" },
+              { v: "3d", label: "3D" },
+            ]}
+          />
+        </span>
+      </div>
       <span className="ol-ramp">
         {OUT_LABELS.map((l, i) => (
           <span key={l} className="ol-step">

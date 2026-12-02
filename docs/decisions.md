@@ -75,6 +75,15 @@ colour. The US view's headline is computed in the browser from each storm's expo
 (sum of excess over the hindsight plan / sum of the hindsight plan) and equals Phase 7's total
 regret (2024: 57.6, 38.6, 38.1, 19.1, 18.3; checked against the exported files).
 
+**Additions (2026-12-02).** The outage map uses the reference palette's magenta ramp (slot 5,
+used by no plan; the grey ramp was hard to read), monotone in lightness in both themes. A 3D view
+raises each storm county by its share out (square-root scale, labelled) in the same ramp. A "How
+it works" page explains the method on one 2024 storm (20240809_01, the Phase 7 crew-map storm)
+and quotes Phase 7's headline levels and money-chart gaps from `results.json`, which the export
+copies from `eval_{levels,gaps}_{val,test}.parquet` (main run, headline setting) without
+recomputing anything. Its first figure is a labelled illustration (two counties, one
+prediction); every other figure is data.
+
 **Geometry.** States: TIGER 2023 counties dissolved by state (50 + DC), simplified to 0.02 deg
 (~2 km); NJ, NY and PA from the study counties at 0.001 deg (~100 m), as are the 150 counties;
 coordinates to 4 decimals. About 0.45 MB together before compression.

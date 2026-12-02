@@ -11,6 +11,8 @@ export interface Layout {
   dockH: number;
   gap: number;
   safe: { us: Rect; state: Rect; storm: Rect };
+  /** The 3D view's canvas: the map area left of the forecast panel and above the dock. */
+  stage3d: Rect;
 }
 
 export function computeLayout(W: number, H: number): Layout {
@@ -22,7 +24,7 @@ export function computeLayout(W: number, H: number): Layout {
   if (compact) {
     const mapH = Math.round(H * 0.42);
     const r = { x: gap, y: top, w: W - 2 * gap, h: mapH - top };
-    return { W, H, compact, panelW, dockH, gap, safe: { us: r, state: r, storm: r } };
+    return { W, H, compact, panelW, dockH, gap, safe: { us: r, state: r, storm: r }, stage3d: { x: 0, y: 0, w: W, h: mapH } };
   }
   const left = { x: gap, w: W - panelW - 3 * gap };
   return {
@@ -32,6 +34,7 @@ export function computeLayout(W: number, H: number): Layout {
     panelW,
     dockH,
     gap,
+    stage3d: { x: 0, y: 0, w: W - panelW - 2 * gap, h: H - dockH - 2 * gap },
     safe: {
       us: { x: gap, y: top + 4, w: W - 2 * gap, h: H - top - Math.min(270, H * 0.3) },
       state: { x: left.x, y: top + 8, w: left.w, h: H - top - 2 * gap },

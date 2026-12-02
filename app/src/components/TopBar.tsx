@@ -41,6 +41,9 @@ export function TopBar({ storm }: { storm: StormRow | null }) {
         )}
       </nav>
       <div className="topbar-actions">
+        <a className="how-link" href="#/how">
+          How it works
+        </a>
         <button className="search-btn" onClick={() => set({ menuOpen: true })} aria-label="Search storms">
           <Search size={16} />
           <span>Search storms</span>
