@@ -171,7 +171,9 @@ export function ExplainPanel({ model, clock, geo, manifest }: { model: StormMode
 function Ask({ explanation, stormId }: { explanation: Explanation; stormId: string }) {
   const [status, setStatus] = useState<{ enabled: boolean; model?: string } | null>(null);
   const [q, setQ] = useState("");
-  const [state, setState] = useState<{ busy: boolean; answer?: string; error?: string; asked?: string }>({ busy: false });
+  const [state, setState] = useState<{ busy: boolean; answer?: string; error?: string; asked?: string; model?: string }>({
+    busy: false,
+  });
   useEffect(() => void getAskStatus().then(setStatus), []);
   if (!status?.enabled) return null;
 
@@ -190,7 +192,11 @@ function Ask({ explanation, stormId }: { explanation: Explanation; stormId: stri
         }),
       });
       const j = await r.json();
-      setState(r.ok ? { busy: false, answer: j.answer, asked: text } : { busy: false, error: j.error ?? "No answer.", asked: text });
+      setState(
+        r.ok
+          ? { busy: false, answer: j.answer, asked: text, model: j.model }
+          : { busy: false, error: j.error ?? "No answer.", asked: text },
+      );
     } catch {
       setState({ busy: false, error: "The answer service is not reachable.", asked: text });
     }
@@ -226,7 +232,9 @@ function Ask({ explanation, stormId }: { explanation: Explanation; stormId: stri
           {state.answer.split(/\n{2,}/).map((p, i) => (
             <p key={i}>{p}</p>
           ))}
-          <span className="ask-note">AI-written from the numbers above; every number in it was checked against them.</span>
+          <span className="ask-note">
+            AI-written by {state.model ?? status.model} from the numbers above; every number in it was checked against them.
+          </span>
         </div>
       )}
       {state.error && <p className="ask-err">{state.error}</p>}

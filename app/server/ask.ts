@@ -1,12 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
-import { unsupportedNumbers } from "./numbers";
+import { unsupportedNumbers } from "./numbers.ts";
 
 // Local "Ask a follow-up" proxy for the demo, served by Vite (`make app`, `make app-dev`) at
 // /api/ask. The Gemini key is read on the server side from the repository's .env and never sent
 // to the browser. The model is given only the explanation the user is looking at (text + facts)
 // and a fixed background, and every number in its answer is checked against them; an answer
 // with any other number is retried once and then refused. Off when GEMINI_API_KEY is unset.
+// GEMINI_MODEL may list several models, comma-separated: when one is busy (503/429), times out or
+// does not exist, the next is tried, so a demo survives a demand spike on one model.
 
 const BACKGROUND = `Project background (for definitions only):
 - Counties in New Jersey, New York and Pennsylvania; outages from the US Department of Energy's EAGLE-I feed every 15 minutes; storms from NOAA reports.
@@ -30,16 +32,47 @@ interface Body {
 
 export function askPlugin(env: Record<string, string | undefined>): Plugin {
   const key = env.GEMINI_API_KEY?.trim();
-  const model = env.GEMINI_MODEL?.trim() || "gemini-3.5-flash";
+  const models = (env.GEMINI_MODEL?.trim() || "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+  const model = models[0];
   const base = env.GEMINI_BASE_URL?.trim() || "https://generativelanguage.googleapis.com";
   const cache = new Map<string, string>();
+  const cacheModel = new Map<string, string>();
   const recent: number[] = [];
 
-  const callModel = async (prompt: string, thinking: boolean): Promise<string> => {
+  class ModelError extends Error {
+    constructor(
+      public code: number,
+      msg: string,
+    ) {
+      super(msg);
+    }
+  }
+  const SKIP = new Set([404, 408, 429, 500, 502, 503, 504]); // try the next model
+
+  /** Ask each model in turn until one answers; returns the answer and the model that gave it. */
+  const callAny = async (prompt: string): Promise<{ text: string; model: string }> => {
+    let last: unknown = null;
+    for (const m of models) {
+      try {
+        return { text: await callModel(m, prompt, true), model: m };
+      } catch (e) {
+        last = e;
+        const code = e instanceof ModelError ? e.code : e instanceof Error && e.name === "AbortError" ? 408 : 0;
+        console.warn(`[ask] ${m}: ${code || ""} ${e instanceof Error ? e.message : e}`.trim());
+        if (!SKIP.has(code)) break;
+      }
+    }
+    throw last;
+  };
+
+  const callModel = async (m: string, prompt: string, thinking: boolean): Promise<string> => {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 25_000);
+    const timer = setTimeout(() => ctrl.abort(), 12_000);
     try {
-      const r = await fetch(`${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      const r = await fetch(`${base}/v1beta/models/${encodeURIComponent(m)}:generateContent`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": key! },
         signal: ctrl.signal,
@@ -58,8 +91,8 @@ export function askPlugin(env: Record<string, string | undefined>): Plugin {
         error?: { message?: string };
       };
       if (!r.ok) {
-        if (thinking && r.status === 400) return callModel(prompt, false); // model without thinking levels
-        throw new Error(j.error?.message ?? `model request failed (${r.status})`);
+        if (thinking && r.status === 400) return callModel(m, prompt, false); // model without thinking levels
+        throw new ModelError(r.status, j.error?.message ?? `request failed (${r.status})`);
       }
       return (j.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("").trim();
     } finally {
@@ -76,7 +109,7 @@ export function askPlugin(env: Record<string, string | undefined>): Plugin {
       res.setHeader("Cache-Control", "no-store");
       res.end(JSON.stringify(obj));
     };
-    if (url.startsWith("/api/ask/status")) return send(200, { enabled: !!key, model: key ? model : undefined });
+    if (url.startsWith("/api/ask/status")) return send(200, { enabled: !!key, model: key ? model : undefined, models });
     if (req.method !== "POST") return send(405, { error: "POST only" });
     if (!key) return send(503, { error: "Follow-up questions are off: no GEMINI_API_KEY in .env." });
 
@@ -107,28 +140,38 @@ export function askPlugin(env: Record<string, string | undefined>): Plugin {
     ].join("\n");
     const cacheKey = JSON.stringify([question, facts]);
     const hit = cache.get(cacheKey);
-    if (hit) return send(200, { answer: hit, model, cached: true });
+    if (hit) return send(200, { answer: hit, model: cacheModel.get(cacheKey) ?? model, cached: true });
     recent.push(now);
 
     const prompt = `FACTS\n${facts}\n\nBACKGROUND\n${BACKGROUND}\n\nQUESTION\n${question}`;
     const allowedText = `${facts}\n${BACKGROUND}\n${question}`;
     try {
-      let answer = await callModel(prompt, true);
+      let { text: answer, model: used } = await callAny(prompt);
       let bad = unsupportedNumbers(answer, allowedText);
       if (bad.length) {
-        answer = await callModel(
+        console.warn(`[ask] ${used}: answer used numbers not in the facts (${bad.join(", ")}); asking again`);
+        ({ text: answer, model: used } = await callAny(
           `${prompt}\n\nYour previous answer used numbers that are not in FACTS or BACKGROUND (${bad.join(", ")}). Answer again using only numbers given above, or no numbers.`,
-          true,
-        );
+        ));
         bad = unsupportedNumbers(answer, allowedText);
       }
       if (!answer) return send(502, { error: "The model gave no answer; try rephrasing." });
       if (bad.length) return send(422, { error: "Couldn't answer using only the numbers shown here. Try rephrasing the question." });
       if (cache.size > 200) cache.delete(cache.keys().next().value as string);
       cache.set(cacheKey, answer);
-      return send(200, { answer, model });
+      cacheModel.set(cacheKey, used);
+      return send(200, { answer, model: used });
     } catch (e) {
-      const msg = e instanceof Error && e.name === "AbortError" ? "The model took too long; try again." : "The model could not be reached.";
+      const code = e instanceof ModelError ? e.code : 0;
+      const msg =
+        e instanceof Error && e.name === "AbortError"
+          ? "Gemini took too long to answer; try again."
+          : code === 503 || code === 429
+            ? "Gemini is busy right now (high demand on every model tried). Try again in a moment."
+            : code === 400 || code === 401 || code === 403
+              ? "Gemini refused the request: check GEMINI_API_KEY in .env and restart make app."
+              : "Gemini could not be reached; check the network.";
+      console.warn(`[ask] gave up: ${msg}`);
       return send(502, { error: msg });
     }
   };
