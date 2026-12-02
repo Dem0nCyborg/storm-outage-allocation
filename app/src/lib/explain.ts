@@ -28,6 +28,50 @@ const tauOf = (m: StormModel, tau: number) => m.file.taus.indexOf(tau);
 const stateOf = (f: string) => (f.startsWith("34") ? "NJ" : f.startsWith("36") ? "NY" : "PA");
 const share = (x: number, B: number) => (B > 0 ? `${Math.round((100 * x) / B)}%` : "0%");
 
+/** How far a forecast is from what happened, on a log scale (outage shares span 0.01% to 50%). */
+const miss = (f: number, actual: number) => Math.abs(Math.log10(Math.max(f, 0.0005)) - Math.log10(Math.max(actual, 0.0005)));
+
+/** Verdicts computed from the data, shown in the panel and given to the follow-up model, so the
+ *  model can judge without doing arithmetic of its own. */
+function countyVerdicts(peak: number, q: (t: number) => number, lgbm: number, crews: { ours: number; lgbm: number; or: number; B: number }) {
+  const out: string[] = [];
+  const med = q(0.5);
+  const over = med > peak;
+  const mOurs = miss(med, peak);
+  const mL = miss(lgbm, peak);
+  const close = mOurs < 0.15;
+  out.push(
+    close
+      ? `Accuracy: our median was close to what happened.`
+      : `Accuracy: our median was ${over ? "higher" : "lower"} than the actual peak, so we ${over ? "over" : "under"}-forecast this county.`,
+  );
+  out.push(
+    Math.abs(mOurs - mL) < 0.05
+      ? `LightGBM's single number was about as far off as our median.`
+      : mOurs < mL
+        ? `Our median was closer to the actual peak than LightGBM's single number.`
+        : `LightGBM's single number was closer to the actual peak than our median.`,
+  );
+  const where = peak > q(0.95) ? "above our range" : peak < q(0.05) ? "below our range" : peak < q(0.25) ? "inside our range, in its low end" : peak > q(0.75) ? "inside our range, in its high end" : "inside the middle of our range";
+  out.push(`The actual peak landed ${where}.`);
+  const tiny = (x: number) => x < 0.005 * crews.B;
+  if (tiny(crews.or)) {
+    if (tiny(crews.ours) && tiny(crews.lgbm)) out.push(`Crews: with hindsight no mutual-aid crews were needed here, and neither plan sent a meaningful share.`);
+    else
+      out.push(
+        `Crews: with hindsight no mutual-aid crews were needed here, so crews placed here were wasted; they were needed elsewhere. ${crews.lgbm > crews.ours ? "LightGBM's plan put more of them here than ours" : crews.lgbm < crews.ours ? "our plan put more of them here than LightGBM's" : "both plans put the same share here"}.`,
+      );
+  } else {
+    const dOurs = Math.abs(crews.ours - crews.or);
+    const dL = Math.abs(crews.lgbm - crews.or);
+    const few = (x: number) => x < crews.or;
+    out.push(
+      `Crews: the hindsight plan needed crews here. ${few(crews.ours) && few(crews.lgbm) ? "Both plans sent fewer than it" : !few(crews.ours) && !few(crews.lgbm) ? "Both plans sent more than it" : "One plan sent more than it and one fewer"}; ${dOurs < dL ? "our range was closer to it" : dOurs > dL ? "LightGBM's plan was closer to it" : "both were equally close"}.`,
+    );
+  }
+  return out;
+}
+
 export function explainCounty(m: StormModel, fips: string, t: number, budgetShare: number, geo: Geo): Explanation {
   const f = m.file;
   const c = f.counties.fips.indexOf(fips);
@@ -52,13 +96,6 @@ export function explainCounty(m: StormModel, fips: string, t: number, budgetShar
         ? `Right now none of its ${int(cust)} customers are reported without power. Its peak is still to come.`
         : `Right now ${pct(now)} of its ${int(cust)} customers are without power (about ${int(now * cust)}). Its peak is still to come.`;
   const forecast = `Before the storm, our forecast put the peak at ${pct(q(0.5))} (median), most likely between ${pct(q(0.25))} and ${pct(q(0.75))}, and very likely between ${pct(q(0.05))} and ${pct(q(0.95))}. LightGBM's single number was ${pct(f.counties.lgbm[c])}.`;
-  let verdict = "";
-  if (done) {
-    if (peak > q(0.95))
-      verdict = `The actual peak came out above our 95th percentile: the storm hit harder here than the range allowed. By design that should happen about 1 time in 20; the models tend to under-call the largest outages.`;
-    else if (peak < q(0.05)) verdict = `The actual peak came out below our 5th percentile: the storm spared this county more than expected.`;
-    else verdict = `The actual peak landed inside our range.`;
-  }
   const ours = P["dist_copula|prepositioned"];
   const lgbm = P["point_lgbm|prepositioned"];
   const hold = P["dist_copula|recourse"];
@@ -69,6 +106,9 @@ export function explainCounty(m: StormModel, fips: string, t: number, budgetShar
     : `With ${int(B)} mutual-aid crews for the storm, our range placed ${share(ours.x[c], B)} of them here, LightGBM's plan ${share(lgbm.x[c], B)}, and the hindsight plan ${share(or.x[c], B)}.${
     hold.sent[c] > 0.05 ? ` Holding crews back, our plan sent ${share(hold.sent[c], B)} here once the peaks were known.` : ""
   }`;
+  const verdicts = done
+    ? countyVerdicts(peak, q, f.counties.lgbm[c], { ours: ours.x[c], lgbm: lgbm.x[c], or: or.x[c], B })
+    : [`Verdict: not yet. The county has not peaked at this point of the replay; play on to see how the forecast did.`];
   const restore =
     peak > 0
       ? `Modelled restoration here: ${one(ours.hours[c])} h with our range's crews, ${one(lgbm.hours[c])} h with LightGBM's, ${one(or.hours[c])} h with the hindsight plan's.`
@@ -77,7 +117,7 @@ export function explainCounty(m: StormModel, fips: string, t: number, budgetShar
   return {
     title: name,
     kicker: "County",
-    paragraphs: [status, forecast, verdict, crews, restore].filter(Boolean),
+    paragraphs: [status, forecast, crews, ...verdicts, restore].filter(Boolean),
     facts: [
       ["Customers", int(cust)],
       ["Actual peak", pct(peak)],
@@ -91,9 +131,7 @@ export function explainCounty(m: StormModel, fips: string, t: number, budgetShar
     ],
     terms: ["range", "lightgbm", "hindsight", "crews", "customer_hours"],
     suggestions: done
-      ? peak > q(0.95)
-        ? ["Why might the storm hit harder here than forecast?", "Would more crews here have helped?"]
-        : ["Why did the plans put different numbers of crews here?", "What does the range tell a planner here?"]
+      ? ["Was our forecast accurate for this county?", "Were the crews sent here well placed?"]
       : ["What should a planner expect here?", "Why is the range so wide?"],
   };
 }
@@ -142,11 +180,20 @@ export function explainPlan(m: StormModel, key: string, t: number, budgetShare: 
           ? `On this storm it did ${one(-d)}% better than our range placing everything in advance. One storm can go either way; the 2024 totals are on the How it works page.`
           : `On this storm it lost ${one(d)}% more than our range placing everything in advance.`;
   }
+  const or = blk.plans[ORACLE].x;
+  const idle = f.counties.fips.reduce((a, _, c) => a + (or[c] < 0.005 * B ? final(c) : 0), 0);
+  const idleOurs = f.counties.fips.reduce((a, _, c) => a + (or[c] < 0.005 * B ? ours.x[c] : 0), 0);
+  const placement =
+    key === ORACLE
+      ? ""
+      : `Placement: ${share(idle, B)} of this plan's crews went to counties where the hindsight plan sent none${
+          key !== "dist_copula|prepositioned" ? ` (our range placing ahead: ${share(idleOurs, B)})` : ""
+        }. Lower is better.`;
   const now = t < Math.min(...m.peakSlot) ? "No county has peaked yet, so the count has not started." : `So far in the replay: ${int(so)} customer-hours.`;
   return {
     title: label,
     kicker: "Crew plan",
-    paragraphs: [WHAT[key] ?? "", hold, where, result, compare, now].filter(Boolean),
+    paragraphs: [WHAT[key] ?? "", hold, where, placement, result, compare, now].filter(Boolean),
     facts: [
       ["Crews", int(B)],
       ["Held back", share(p.reserve, B)],
@@ -158,7 +205,7 @@ export function explainPlan(m: StormModel, key: string, t: number, budgetShare: 
     suggestions:
       key === ORACLE
         ? ["Why can't a real plan do this?", "How is this plan worked out?"]
-        : ["Why did this plan lose to hindsight?", "Why did it put crews where it did?"],
+        : ["Did this plan put crews in the right places?", "Why did it lose customer-hours against hindsight?"],
   };
 }
 
