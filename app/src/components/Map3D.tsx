@@ -14,7 +14,16 @@ import { hideTip, moveTip, showTip } from "./Tooltip";
 // counties lie flat for context. Drag to orbit, right-drag to pan, scroll to zoom. Loaded only
 // when the 3D view is opened (three.js is a separate chunk).
 
-const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// CSS colours (any syntax the browser accepts, e.g. the minifier's `#fff3`) as an opaque
+// colour three.js can read: the 2D canvas normalises them to #rrggbb or rgba(r, g, b, a).
+const probe = document.createElement("canvas").getContext("2d")!;
+const css = (name: string) => {
+  probe.fillStyle = "#000";
+  probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#000";
+  const v = String(probe.fillStyle);
+  const m = v.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  return m ? `rgb(${m[1]}, ${m[2]}, ${m[3]})` : v;
+};
 
 export default function Map3D({
   model,

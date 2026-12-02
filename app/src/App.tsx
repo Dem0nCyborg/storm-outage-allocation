@@ -84,16 +84,17 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       const st = useUI.getState();
       if (st.menuOpen || e.metaKey || e.ctrlKey || e.altKey) return;
-      const tag = (e.target as HTMLElement)?.tagName;
+      const target = e.target instanceof Element ? e.target : null;
+      const tag = target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (e.key === "Escape") return up();
       if (!clock || !boot) return;
-      const onButton = tag === "BUTTON" || (e.target as HTMLElement)?.getAttribute("role") === "radio";
+      const onButton = tag === "BUTTON" || target?.getAttribute("role") === "radio";
       if (e.key === " " && !onButton) {
         e.preventDefault();
         clock.toggle();
       } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-        if ((e.target as HTMLElement)?.closest(".seg, .storm-list")) return;
+        if (target?.closest(".seg, .storm-list")) return;
         e.preventDefault();
         clock.pause();
         clock.seek(clock.t + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 24 : 4));
