@@ -8,6 +8,7 @@ import { outBin, type Clock, type StormModel } from "../lib/playback";
 import { int, pct } from "../lib/format";
 import { reducedMotion, useUI } from "../lib/store";
 import { hideTip, moveTip, showTip } from "./Tooltip";
+import { openExplain } from "./Explain";
 
 // 3D view of a storm: each county of the storm is raised by its share of customers out (square
 // root scale, so 1% is visible next to 40%), coloured with the 2D map's ramp; the other study
@@ -185,6 +186,7 @@ export default function Map3D({
       ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       ray.setFromCamera(ptr, camera);
       const hit = ray.intersectObjects(meshes, false)[0];
+      renderer.domElement.style.cursor = hit ? "pointer" : "";
       if (!hit) return hideTip();
       const c = hit.object.userData.c as number;
       const i = Math.min(Math.floor(clock.t), model.slots - 1);
@@ -203,6 +205,21 @@ export default function Map3D({
       );
       moveTip(e.clientX, e.clientY);
     };
+    // click (not a drag) on a raised county: explain it
+    let down: { x: number; y: number } | null = null;
+    const onDown = (e: PointerEvent) => void (down = { x: e.clientX, y: e.clientY });
+    const onUp = (e: PointerEvent) => {
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+      const r = renderer.domElement.getBoundingClientRect();
+      ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ptr, camera);
+      const hit = ray.intersectObjects(meshes, false)[0];
+      if (!hit) return;
+      hideTip();
+      openExplain({ kind: "county", fips: f.counties.fips[hit.object.userData.c as number] }, null);
+    };
+    renderer.domElement.addEventListener("pointerdown", onDown);
+    renderer.domElement.addEventListener("pointerup", onUp);
     renderer.domElement.addEventListener("pointermove", onMove);
     renderer.domElement.addEventListener("pointerleave", hideTip);
 

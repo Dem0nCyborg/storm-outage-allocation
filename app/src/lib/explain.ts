@@ -48,7 +48,9 @@ export function explainCounty(m: StormModel, fips: string, t: number, budgetShar
     ? `It peaked at ${pct(peak)} of its ${int(cust)} customers (about ${int(peak * cust)} without power) on ${dateTime(at(m, peakT))}.`
     : now === null
       ? `There is no outage report for this moment; the peak comes later in the storm.`
-      : `Right now ${pct(now)} of its ${int(cust)} customers are without power (about ${int(now * cust)}). Its peak is still to come.`;
+      : now === 0
+        ? `Right now none of its ${int(cust)} customers are reported without power. Its peak is still to come.`
+        : `Right now ${pct(now)} of its ${int(cust)} customers are without power (about ${int(now * cust)}). Its peak is still to come.`;
   const forecast = `Before the storm, our forecast put the peak at ${pct(q(0.5))} (median), most likely between ${pct(q(0.25))} and ${pct(q(0.75))}, and very likely between ${pct(q(0.05))} and ${pct(q(0.95))}. LightGBM's single number was ${pct(f.counties.lgbm[c])}.`;
   let verdict = "";
   if (done) {
@@ -61,7 +63,10 @@ export function explainCounty(m: StormModel, fips: string, t: number, budgetShar
   const lgbm = P["point_lgbm|prepositioned"];
   const hold = P["dist_copula|recourse"];
   const or = P[ORACLE];
-  const crews = `With ${int(B)} mutual-aid crews for the storm, our range placed ${share(ours.x[c], B)} of them here, LightGBM's plan ${share(lgbm.x[c], B)}, and the hindsight plan ${share(or.x[c], B)}.${
+  const none = [ours.x[c], lgbm.x[c], or.x[c], hold.sent[c]].every((v) => v < 0.005 * B);
+  const crews = none
+    ? `None of the plans sent a meaningful share of the storm's ${int(B)} mutual-aid crews here; this county's own crews handle it.`
+    : `With ${int(B)} mutual-aid crews for the storm, our range placed ${share(ours.x[c], B)} of them here, LightGBM's plan ${share(lgbm.x[c], B)}, and the hindsight plan ${share(or.x[c], B)}.${
     hold.sent[c] > 0.05 ? ` Holding crews back, our plan sent ${share(hold.sent[c], B)} here once the peaks were known.` : ""
   }`;
   const restore =

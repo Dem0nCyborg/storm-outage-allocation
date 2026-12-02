@@ -57,7 +57,7 @@ export function askPlugin(env: Record<string, string | undefined>): Plugin {
     let last: unknown = null;
     for (const m of models) {
       try {
-        return { text: await callModel(m, prompt, true), model: m };
+        return { text: await callModel(m, prompt, 0), model: m };
       } catch (e) {
         last = e;
         const code = e instanceof ModelError ? e.code : e instanceof Error && e.name === "AbortError" ? 408 : 0;
@@ -68,7 +68,17 @@ export function askPlugin(env: Record<string, string | undefined>): Plugin {
     throw last;
   };
 
-  const callModel = async (m: string, prompt: string, thinking: boolean): Promise<string> => {
+  // Short explanations need little or no thinking; thinking tokens count against the output budget
+  // (with "low", a Lite model spent 766 of 800 tokens thinking and stopped mid-sentence). Try
+  // "minimal" first, step up when a model rejects a level, and never accept a truncated answer.
+  const LEVELS: (string | null)[] = ["minimal", "low", null];
+  const lastSentence = (t: string) => {
+    const i = Math.max(t.lastIndexOf(". "), t.lastIndexOf(".\n"), t.endsWith(".") ? t.length - 1 : -1);
+    return i > 40 ? t.slice(0, i + 1) : "";
+  };
+
+  const callModel = async (m: string, prompt: string, li: number): Promise<string> => {
+    const level = LEVELS[li];
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 12_000);
     try {
@@ -81,20 +91,33 @@ export function askPlugin(env: Record<string, string | undefined>): Plugin {
           contents: [{ role: "user", parts: [{ text: prompt }] }],
           generationConfig: {
             temperature: 0.3,
-            maxOutputTokens: 800,
-            ...(thinking ? { thinkingConfig: { thinkingLevel: "low" } } : {}),
+            maxOutputTokens: 2048,
+            ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}),
           },
         }),
       });
       const j = (await r.json().catch(() => ({}))) as {
-        candidates?: { content?: { parts?: { text?: string }[] } }[];
+        candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[];
         error?: { message?: string };
       };
       if (!r.ok) {
-        if (thinking && r.status === 400) return callModel(m, prompt, false); // model without thinking levels
+        // a thinking level this model does not take: try the next one
+        if (r.status === 400 && li < LEVELS.length - 1 && /thinking/i.test(j.error?.message ?? ""))
+          return callModel(m, prompt, li + 1);
         throw new ModelError(r.status, j.error?.message ?? `request failed (${r.status})`);
       }
-      return (j.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("").trim();
+      const c = j.candidates?.[0];
+      const text = (c?.content?.parts ?? [])
+        .filter((p) => !p.thought)
+        .map((p) => p.text ?? "")
+        .join("")
+        .trim();
+      if (c?.finishReason === "MAX_TOKENS") {
+        console.warn(`[ask] ${m}: answer cut off at the token limit${level ? ` (thinking ${level})` : ""}`);
+        if (level && li < LEVELS.length - 1) return callModel(m, prompt, LEVELS.length - 1);
+        return lastSentence(text);
+      }
+      return text;
     } finally {
       clearTimeout(timer);
     }

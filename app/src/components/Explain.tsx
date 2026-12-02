@@ -42,7 +42,7 @@ export function Term({ id, children }: { id: string; children: React.ReactNode }
   );
 }
 
-let askStatus: Promise<{ enabled: boolean; model?: string }> | null = null;
+let askStatus: Promise<{ enabled: boolean; model?: string; models?: string[] }> | null = null;
 const getAskStatus = () =>
   (askStatus ??= fetch("/api/ask/status")
     .then((r) => (r.ok ? r.json() : { enabled: false }))
@@ -83,30 +83,15 @@ export function ExplainPanel({ model, clock, geo, manifest }: { model: StormMode
     });
   }, [ex, model, clock, share, geo, manifest]);
 
-  // place beside the anchor: left of it when it sits on the right half, above it when low;
-  // re-placed whenever the panel's height changes (the follow-up box, an answer arriving)
-  const [h, setH] = useState(0);
+  // Docked in one place, whatever was clicked: the top of the map area, just left of the forecast
+  // panel (or of the story/US panels). Height is bounded by the window and the panel scrolls, so
+  // it can never run off screen; on phones it is a bottom sheet (CSS).
   useLayoutEffect(() => {
-    if (!ref.current) return;
-    const ro = new ResizeObserver(([en]) => setH(en.borderBoxSize?.[0]?.blockSize ?? en.target.clientHeight));
-    ro.observe(ref.current);
-    return () => ro.disconnect();
-  }, [ex, !!e]);
-  useLayoutEffect(() => {
-    if (!ex || !ref.current) return;
-    const a = ex.anchor;
-    const h = Math.min(ref.current.offsetHeight, innerHeight - 80);
-    const gap = 12;
-    let x = a.x + a.w / 2 > innerWidth / 2 ? a.x - W - gap : a.x + a.w + gap;
-    let y = a.y;
-    if (a.y > innerHeight * 0.55) {
-      x = Math.min(Math.max(a.x, 12), innerWidth - W - 12);
-      y = a.y - h - gap;
-    }
-    x = Math.min(Math.max(x, 12), innerWidth - W - 12);
-    y = Math.min(Math.max(y, 64), innerHeight - h - 12);
-    setPos({ x, y });
-  }, [ex, e, h]);
+    if (!ex) return;
+    const panel = document.querySelector<HTMLElement>(".layer.right .panel");
+    const right = panel ? panel.getBoundingClientRect().left - 12 : innerWidth - 12;
+    setPos({ x: Math.max(12, right - W), y: 64 });
+  }, [ex]);
 
   useEffect(() => {
     if (!ex) return;
@@ -137,7 +122,8 @@ export function ExplainPanel({ model, clock, geo, manifest }: { model: StormMode
       aria-modal="false"
       aria-labelledby="ex-title"
       tabIndex={-1}
-      style={{ transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`, width: W }}
+      style={{ ["--ex-x" as string]: `${pos.x}px`, ["--ex-y" as string]: `${pos.y}px`, ["--ex-w" as string]: `${W}px` }}
+      onWheel={(ev) => ev.stopPropagation()}
       key={JSON.stringify(ex.target)}
     >
       <header>
@@ -169,7 +155,7 @@ export function ExplainPanel({ model, clock, geo, manifest }: { model: StormMode
 }
 
 function Ask({ explanation, stormId }: { explanation: Explanation; stormId: string }) {
-  const [status, setStatus] = useState<{ enabled: boolean; model?: string } | null>(null);
+  const [status, setStatus] = useState<{ enabled: boolean; model?: string; models?: string[] } | null>(null);
   const [q, setQ] = useState("");
   const [state, setState] = useState<{ busy: boolean; answer?: string; error?: string; asked?: string; model?: string }>({
     busy: false,
@@ -207,8 +193,8 @@ function Ask({ explanation, stormId }: { explanation: Explanation; stormId: stri
     <div className="ask">
       <div className="ask-head">
         <span>Ask a follow-up</span>
-        <span className="ask-badge" title="Answers come from a language model given only the numbers above">
-          AI · {status.model}
+        <span className="ask-badge" title={`Answers come from Gemini (${(status.models ?? [status.model]).join(", ")}, in that order), given only the numbers above`}>
+          AI · Gemini
         </span>
       </div>
       {!state.answer && !state.busy && (
