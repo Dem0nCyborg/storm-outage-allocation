@@ -89,7 +89,7 @@ the storm totals opens a plain-language explanation built from that storm's expo
 the current playback time (`app/src/lib/explain.ts`); no model is involved. Dotted-underlined
 terms open definitions written from the project's results (`app/src/lib/glossary.ts`).
 Optional "Ask a follow-up": a language model (Gemini; `GEMINI_MODEL` lists models in order,
-default `gemini-3.5-flash-lite`, then `gemini-3.5-flash`; a busy model is skipped for 90 s and one
+default `gemini-3.5-flash-lite`, then `gemini-3.5-flash`, then `gemini-flash-lite-latest`; a busy model is skipped for 90 s and one
 whose free daily quota is used up for an hour; 3.8 Flash was dropped after timeouts and a 20-a-day
 free quota) answers through a local proxy that Vite runs under `make app` / `make app-dev`
 (`app/server/ask.ts`). The key is read on the server side from the git-ignored `.env`. The model

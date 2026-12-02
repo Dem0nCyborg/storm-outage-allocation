@@ -168,7 +168,11 @@ function Ask({ explanation, stormId }: { explanation: Explanation; stormId: stri
   const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => void getAskStatus().then(setStatus), []);
-  useEffect(() => endRef.current?.scrollIntoView({ block: "nearest" }), [turns.length, busy]);
+  // Braces matter: newer Chrome returns a Promise from scrollIntoView, and an effect must return
+  // nothing or a cleanup function (a returned Promise is later called and crashes the page).
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "nearest" });
+  }, [turns.length, busy]);
   if (!status?.enabled) return null;
 
   const ask = async (question: string) => {

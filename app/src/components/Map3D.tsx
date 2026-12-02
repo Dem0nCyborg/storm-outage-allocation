@@ -257,8 +257,12 @@ export default function Map3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, clock, geo]);
 
-  useEffect(() => api.current?.resize(rect.w, rect.h, focus), [rect.w, rect.h, focus]);
-  useEffect(() => api.current?.recolor(), [theme]);
+  useEffect(() => {
+    api.current?.resize(rect.w, rect.h, focus);
+  }, [rect.w, rect.h, focus]);
+  useEffect(() => {
+    api.current?.recolor();
+  }, [theme]);
 
   return (
     <div
