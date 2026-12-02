@@ -61,7 +61,7 @@ button {
 }
 kbd {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
   padding: 3px 5px;
   border-radius: 5px;
@@ -285,7 +285,7 @@ button.crumb:not([data-current="true"]):hover {
   letter-spacing: 0.02em;
 }
 .lbl-sub {
-  font-size: 11px;
+  font-size: 12px;
   fill: var(--text-2);
 }
 .lbl-leader {
@@ -383,7 +383,7 @@ button.crumb:not([data-current="true"]):hover {
   border-radius: 8px;
   background: var(--surface-1);
   box-shadow: var(--shadow-1), inset 0 0 0 1px var(--line-2);
-  transition: transform 280ms var(--ease-out), width 280ms var(--ease-out);
+  transition: transform 220ms var(--ease-out), width 220ms var(--ease-out);
   z-index: -1;
 }
 .seg button {
@@ -592,9 +592,11 @@ button.crumb:not([data-current="true"]):hover {
 }
 .hb-bar {
   display: block;
+  width: 100%;
   height: 6px;
   border-radius: 0 3px 3px 0;
-  transition: width 500ms var(--ease-out);
+  transform-origin: left;
+  transition: transform 420ms var(--ease-out);
 }
 .hb-val {
   text-align: right;
@@ -616,7 +618,7 @@ button.crumb:not([data-current="true"]):hover {
 }
 .tl-month,
 .tl-lane {
-  font-size: 10.5px;
+  font-size: 12px;
   fill: var(--text-3);
 }
 .tl-lane[data-dim="true"] {
@@ -809,7 +811,7 @@ button.crumb:not([data-current="true"]):hover {
   border-radius: 4px 2px 2px 4px;
 }
 .ol-step small {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-3);
 }
 .ol-nodata {
@@ -857,7 +859,7 @@ button.crumb:not([data-current="true"]):hover {
   position: absolute;
   bottom: 4px;
   transform: translateX(-50%);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
@@ -966,7 +968,7 @@ button.crumb:not([data-current="true"]):hover {
   font-size: var(--fs-12);
 }
 .fc-tag {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-3);
 }
 .fc-row[data-status="above"] .fc-tag::after {
@@ -1028,7 +1030,7 @@ button.crumb:not([data-current="true"]):hover {
   vertical-align: 1px;
 }
 .kbd-hint kbd {
-  font-size: 9.5px;
+  font-size: 12px;
   padding: 2px 4px;
 }
 .scrub {
@@ -1077,7 +1079,7 @@ button.crumb:not([data-current="true"]):hover {
 .sc-labels span {
   position: absolute;
   top: 0;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-3);
   white-space: nowrap;
 }
@@ -1208,7 +1210,7 @@ button.crumb:not([data-current="true"]):hover {
   letter-spacing: -0.01em;
 }
 .plan-num .unit {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.2;
 }
 .plan-bar {
@@ -1249,7 +1251,7 @@ button.crumb:not([data-current="true"]):hover {
   color: var(--wait);
   box-shadow: inset 0 0 0 1px var(--wait);
 }
-@container (max-width: 190px) {
+@container (max-width: 150px) {
   .plan-num .unit {
     display: none;
   }
@@ -1518,7 +1520,7 @@ code {
 .plan h3 .short {
   display: none;
 }
-@container (max-width: 200px) {
+@container (max-width: 160px) {
   .plan h3 .long {
     display: none;
   }
@@ -1760,7 +1762,7 @@ code {
   fill: var(--text-1);
 }
 .f-small {
-  font-size: 11.5px;
+  font-size: 12px;
   fill: var(--text-2);
 }
 .f-grid {
@@ -1916,4 +1918,71 @@ code {
     animation: none;
     stroke-dashoffset: 0;
   }
+}
+
+/* phones: order the stacked layers (title first), quieter map labels, no keyboard hints */
+.app[data-compact="true"] {
+  display: flex;
+  flex-direction: column;
+}
+.app[data-compact="true"] .layer.head {
+  order: 1;
+  pointer-events: auto;
+}
+.app[data-compact="true"] .layer.right {
+  order: 2;
+}
+.app[data-compact="true"] .layer.bottom {
+  order: 3;
+}
+.app[data-compact="true"] .layer.head .out-legend {
+  margin-top: 8px;
+}
+.app[data-compact="true"] .lbl-sub,
+.app[data-compact="true"] .lbl-leader {
+  display: none;
+}
+.app[data-compact="true"] .sh-title h2 {
+  font-size: var(--fs-20);
+}
+.app[data-compact="true"] .plan-row {
+  grid-auto-flow: row;
+}
+@media (hover: none) {
+  .story-top .muted,
+  .kbd-hint {
+    display: none;
+  }
+}
+
+/* flatter plan dock: plans are columns separated by hairlines, not cards inside a card */
+.plan {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 6px 14px;
+  border-left: 1px solid var(--line);
+}
+.plan-row .plan:first-child {
+  border-left: 0;
+  padding-left: 0;
+}
+.plan[data-oracle="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+.plan-groups {
+  gap: 0;
+}
+.plan-group + .plan-group {
+  border-left: 1px solid var(--line-2);
+  padding-left: 14px;
+}
+.story-step {
+  opacity: 0.72;
+}
+
+/* wide rows get a gentler press than buttons */
+.storm-row:active {
+  transform: scale(0.99);
 }

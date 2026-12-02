@@ -458,7 +458,7 @@ function FigCrews({ storm, geo }: { storm: StormFile; geo: Geo }) {
                   style={{
                     width: `${(100 * blk.plans[k].x[r.c]) / B / max}%`,
                     background: PLAN_COLOR[k],
-                    transitionDelay: `${i * 50 + j * 30}ms`,
+                    animationDelay: `${i * 50 + j * 30}ms`,
                   }}
                 />
               ))}

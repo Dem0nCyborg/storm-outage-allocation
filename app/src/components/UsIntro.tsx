@@ -66,7 +66,7 @@ export function UsIntro({ storms, manifest }: { storms: StormRow[]; manifest: Ma
             <li key={r.key}>
               <span className="hb-label">{r.label}</span>
               <span className="hb-track">
-                <span className="hb-bar" style={{ width: `${(100 * r.v) / max}%`, background: PLAN_COLOR[r.key] }} />
+                <span className="hb-bar" style={{ transform: `scaleX(${r.v / max})`, background: PLAN_COLOR[r.key] }} />
               </span>
               <span className="hb-val num">{r.v.toFixed(1)}%</span>
             </li>

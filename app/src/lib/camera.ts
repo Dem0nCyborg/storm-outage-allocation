@@ -28,7 +28,6 @@ export const onZoom = (f: (k: number) => void) => (listeners.add(f), () => liste
 function apply() {
   if (!el) return;
   el.setAttribute("transform", `translate(${cam.x.toFixed(2)},${cam.y.toFixed(2)}) scale(${cam.k.toFixed(5)})`);
-  el.style.setProperty("--k", String(cam.k));
   listeners.forEach((f) => f(cam.k));
 }
 

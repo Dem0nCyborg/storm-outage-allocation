@@ -301,7 +301,7 @@ export function MapStage({ geo, storms, layout, model, clock }: Props) {
         <g className="state-labels" aria-hidden="true">
           {(["NY", "PA", "NJ"] as const).map((abbr) => {
             const n = countsByState[abbr]?.[year] ?? 0;
-            const dx = abbr === "NJ" ? 34 : 0;
+            const dx = abbr === "NJ" ? (layout.compact ? 14 : 34) : 0;
             return (
               <g
                 key={abbr}
